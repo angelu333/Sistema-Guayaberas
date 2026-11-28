@@ -121,24 +121,12 @@ export const publicCatalogService = {
         .from("tenants")
         .select("id, name, slug, phone, email, address, logo_url, whatsapp, is_active, tenant_settings(ticket_header)")
         .ilike("name", `%${searchName}%`)
+        .neq("slug", "betel-pruebas")
         .eq("is_active", true)
         .limit(1)
         .maybeSingle();
 
       data = fallbackData;
-    }
-
-    // 3. Si aún no encuentra, cargar la empresa activa más reciente
-    if (!data) {
-      const { data: latestTenant } = await supabase
-        .from("tenants")
-        .select("id, name, slug, phone, email, address, logo_url, whatsapp, is_active, tenant_settings(ticket_header)")
-        .eq("is_active", true)
-        .order("created_at", { ascending: false })
-        .limit(1)
-        .maybeSingle();
-
-      data = latestTenant;
     }
 
     if (!data) {

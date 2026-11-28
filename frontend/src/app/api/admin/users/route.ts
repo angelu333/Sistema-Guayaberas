@@ -7,6 +7,8 @@ import { createServerClient } from "@supabase/ssr";
 import { createClient } from "@supabase/supabase-js";
 import { cookies } from "next/headers";
 import { NextRequest, NextResponse } from "next/server";
+import { getSandboxConfig } from "@/lib/mercado-pago/sandbox";
+import { checkoutConfig } from "@/lib/mercado-pago/checkout";
 
 // Cliente con permisos de Administrador Supabase (Service Role)
 const supabaseAdmin = createClient(
@@ -227,6 +229,14 @@ export async function PUT(req: NextRequest) {
       return NextResponse.json({ error: "Falta userId." }, { status: 400 });
     }
 
+    // A provisioned pilot identity must not be taken over through a password
+    // reset from the employee panel, which still uses the legacy profile roles.
+    if (typeof userId === "string" &&
+        (Object.hasOwn(getSandboxConfig()?.admins ?? {}, userId) ||
+         checkoutConfig()?.BETEL_TEST_ADMIN_IDS.includes(userId))) {
+      return NextResponse.json({ error: "Esta cuenta de pruebas se administra desde el servidor." }, { status: 403 });
+    }
+
     // Verificar que el usuario pertenezca al mismo tenant
     const { data: targetProfile, error: targetError } = await supabaseAdmin
       .from("user_profiles")
@@ -294,6 +304,10 @@ export async function DELETE(req: NextRequest) {
 
     if (!userId) {
       return NextResponse.json({ error: "Falta userId." }, { status: 400 });
+    }
+
+    if (checkoutConfig()?.BETEL_TEST_ADMIN_IDS.includes(userId)) {
+      return NextResponse.json({ error: "Esta cuenta de pruebas se administra desde el servidor." }, { status: 403 });
     }
 
     if (adminUser.id === userId) {

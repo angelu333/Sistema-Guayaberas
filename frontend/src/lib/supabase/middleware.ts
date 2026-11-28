@@ -10,6 +10,9 @@ export async function updateSession(request: NextRequest) {
     pathname.startsWith("/cotizacion") ||
     pathname.startsWith("/api/public-catalog") ||
     pathname.startsWith("/api/quotes/public") ||
+    pathname === "/api/test-checkout" ||
+    pathname.startsWith("/api/test-checkout/") ||
+    pathname === "/api/admin/mercado-pago/callback" ||
     pathname.startsWith("/api/push") ||
     pathname.startsWith("/offline.html") ||
     pathname === "/manifest.json" ||

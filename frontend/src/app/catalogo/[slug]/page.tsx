@@ -1,5 +1,7 @@
 "use client";
 
+import { LastTestOrderLink } from "@/components/catalogo/PublicCheckout";
+
 import { useEffect, useState, useCallback, useMemo, use } from "react";
 import { useSearchParams, useRouter, usePathname } from "next/navigation";
 import Link from "next/link";
@@ -795,6 +797,7 @@ function PublicCatalogContent({ slug }: { slug: string }) {
         onAddToCart={handleAddToCart}
       />
 
+      <LastTestOrderLink tenantId={tenantInfo?.id} />
       {/* Drawer / Flotante de Carrito de Pedido Múltiple */}
       <PublicCartDrawer
         items={cartItems}

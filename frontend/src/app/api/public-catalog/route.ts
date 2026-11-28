@@ -1,5 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 import { NextRequest, NextResponse } from "next/server";
+import { TEST_TENANT_ID } from "@/lib/mercado-pago/checkout-validation";
 
 const supabaseAdmin = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -41,24 +42,12 @@ export async function GET(req: NextRequest) {
           .from("tenants")
           .select("id, name, slug, phone, email, address, logo_url, whatsapp, is_active, tenant_settings(ticket_header)")
           .ilike("name", `%${searchName}%`)
+          .neq("slug", "betel-pruebas")
           .eq("is_active", true)
           .limit(1)
           .maybeSingle();
 
         tenantData = fallbackData;
-      }
-
-      if (!tenantData) {
-        // Fallback al más reciente
-        const { data: latestTenant } = await supabaseAdmin
-          .from("tenants")
-          .select("id, name, slug, phone, email, address, logo_url, whatsapp, is_active, tenant_settings(ticket_header)")
-          .eq("is_active", true)
-          .order("created_at", { ascending: false })
-          .limit(1)
-          .maybeSingle();
-
-        tenantData = latestTenant;
       }
 
       if (tenantData) {
@@ -180,6 +169,15 @@ export async function GET(req: NextRequest) {
       const curr = stockMap.get(st.variant_id) || 0;
       stockMap.set(st.variant_id, curr + (st.quantity || 0));
     });
+    if (tenantId === TEST_TENANT_ID) {
+      const { data: reservations } = await supabaseAdmin.from("checkout_reservations")
+        .select("variant_id,quantity,checkout_orders!inner(tenant_id)")
+        .eq("checkout_orders.tenant_id", tenantId);
+      for (const reservation of reservations ?? []) {
+        stockMap.set(reservation.variant_id, Math.max(0,
+          (stockMap.get(reservation.variant_id) ?? 0) - reservation.quantity));
+      }
+    }
 
     const mappedVariants = rawVariants.map((v: any) => {
       const totalStock = stockMap.get(v.id) || 0;

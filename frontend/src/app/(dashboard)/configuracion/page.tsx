@@ -271,6 +271,7 @@ export default function SettingsPage() {
           </button>
         </div>
 
+
         {loadingInitial ? (
           <div className="p-12 text-center text-xs text-[#6B7A71] flex flex-col items-center gap-2">
             <div className="w-8 h-8 border-3 border-[#556B5D] border-t-transparent rounded-full animate-spin" />

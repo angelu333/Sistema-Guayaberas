@@ -26,6 +26,7 @@ export interface SaleRecord {
   locationName?: string | null;
   subtotal: number;
   discountAmount: number;
+  shippingAmount?: number;
   total: number;
   status: string;
   notes: string | null;
@@ -65,6 +66,24 @@ export const salesService = {
   async completeSale(
     params: CompleteSaleParams
   ): Promise<{ success: boolean; saleId?: string; ticketNumber?: string; error?: string }> {
+    if (params.tenantId === "11111111-1111-4111-8111-11111111be7e") {
+      const { data, error } = await supabase.rpc("checkout_complete_test_pos_sale", {
+        p_seller_id: params.sellerId,
+        p_items: params.items.map((item) => ({
+          variantId: item.variantId, quantity: item.quantity,
+          unitPrice: item.unitPrice, discountPercent: item.discountPercent,
+        })),
+        p_payments: params.payments,
+        p_client_id: params.clientId || null,
+        p_discount: params.globalDiscountPercent ?? 0,
+        p_notes: params.notes ?? "",
+        p_location_id: params.locationId || null,
+      });
+      if (error || !data?.saleId || !data?.ticketNumber) {
+        return { success: false, error: error?.message || "No se pudo completar la venta de prueba." };
+      }
+      return { success: true, saleId: data.saleId, ticketNumber: data.ticketNumber };
+    }
     const {
       tenantId,
       sellerId,
@@ -221,18 +240,7 @@ export const salesService = {
     const { data, error } = await supabase
       .from("ventas")
       .select(`
-        id,
-        tenant_id,
-        ticket_number,
-        client_id,
-        seller_id,
-        location_id,
-        subtotal,
-        discount_amount,
-        total,
-        status,
-        notes,
-        created_at,
+        *,
         clientes(full_name),
         seller:user_profiles!seller_id(full_name),
         ubicaciones(id, name),
@@ -273,11 +281,13 @@ export const salesService = {
       ticketNumber: row.ticket_number,
       clientId: row.client_id,
       clientName: row.clientes?.full_name || null,
-      sellerName: row.seller?.full_name || row.user_profiles?.full_name || null,
+      sellerName: row.seller?.full_name || row.user_profiles?.full_name ||
+        (row.ticket_number?.startsWith("WEB-") ? "Catálogo · Mercado Pago" : null),
       locationId: row.location_id || null,
       locationName: row.ubicaciones?.name || null,
       subtotal: Number(row.subtotal),
       discountAmount: Number(row.discount_amount),
+      shippingAmount: Number(row.shipping_amount ?? 0),
       total: Number(row.total),
       status: row.status,
       notes: row.notes,

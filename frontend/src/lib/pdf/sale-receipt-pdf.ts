@@ -11,6 +11,7 @@ export interface SaleReceiptData {
   sellerName?: string | null;
   locationName?: string | null;
   subtotal: number;
+  shippingAmount?: number;
   discountAmount: number;
   total: number;
   items: {
@@ -215,6 +216,14 @@ export async function downloadSaleReceiptPDF(
     doc.setTextColor(...COLOR_ACCENT);
     doc.text("Descuento Aplicado:", boxX, financialY + 1);
     doc.text(`-$${Number(sale.discountAmount).toFixed(2)}`, PAGE_W - MARGIN, financialY + 1, { align: "right" });
+  }
+
+  if ((sale.shippingAmount ?? 0) > 0) {
+    financialY += 7;
+    doc.setFont("helvetica", "normal");
+    doc.setTextColor(...COLOR_MUTED);
+    doc.text("Envío:", boxX, financialY);
+    doc.text(`$${Number(sale.shippingAmount).toFixed(2)}`, PAGE_W - MARGIN, financialY, { align: "right" });
   }
 
   financialY += 8;

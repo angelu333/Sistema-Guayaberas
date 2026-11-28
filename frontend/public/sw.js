@@ -50,11 +50,18 @@ self.addEventListener("fetch", (event) => {
   // No interceptar llamadas a Supabase API
   if (event.request.url.includes("supabase.co")) return;
 
+  const url = new URL(event.request.url);
+  if (url.pathname.startsWith("/api/admin/mercado-pago") ||
+      url.pathname.startsWith("/api/test-checkout") ||
+      url.pathname.startsWith("/api/admin/test-checkout") ||
+      url.pathname.includes("/pedido/") || event.request.cache === "no-store") return;
+
   event.respondWith(
     fetch(event.request)
       .then((response) => {
         // Guardar en cache si la respuesta es válida
-        if (response && response.status === 200 && response.type === "basic") {
+        const cacheControl = response.headers.get("Cache-Control") ?? "";
+        if (response.status === 200 && response.type === "basic" && !/\bno-store\b/i.test(cacheControl)) {
           const responseClone = response.clone();
           caches.open(CACHE_NAME).then((cache) => {
             cache.put(event.request, responseClone);

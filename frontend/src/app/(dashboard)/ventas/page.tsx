@@ -597,6 +597,12 @@ function VentasYCotizacionesContent() {
                                       <span>Subtotal</span>
                                       <span>${sale.subtotal.toFixed(2)}</span>
                                     </div>
+                                    {(sale.shippingAmount ?? 0) > 0 && (
+                                      <div className="flex justify-between text-[#6B7A71]">
+                                        <span>Envío</span>
+                                        <span>${sale.shippingAmount!.toFixed(2)}</span>
+                                      </div>
+                                    )}
                                     {sale.discountAmount > 0 && (
                                       <div className="flex justify-between text-[#B85450]">
                                         <span>Descuento</span>
@@ -626,6 +632,7 @@ function VentasYCotizacionesContent() {
                                               sellerName: sale.sellerName,
                                               locationName: sale.locationName || tenant?.name || null,
                                               subtotal: sale.subtotal,
+                                              shippingAmount: sale.shippingAmount,
                                               discountAmount: sale.discountAmount,
                                               total: sale.total,
                                               items: sale.items,

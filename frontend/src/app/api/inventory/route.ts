@@ -1,5 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 import { NextRequest, NextResponse } from "next/server";
+import { canReadInternalTenant } from "@/lib/supabase/verify-tenant";
 
 // Cliente Supabase Admin para consultas directas sin cuello de botella de RLS
 const supabaseAdmin = createClient(
@@ -20,6 +21,9 @@ export async function GET(req: NextRequest) {
       );
     }
 
+    if (!await canReadInternalTenant(tenantId)) {
+      return NextResponse.json({ error: "No autorizado" }, { status: 403, headers: { "Cache-Control":"no-store" } });
+    }
     // Ejecutar consultas en paralelo sin bloqueo de RLS
     const [variantsRes, locationsRes, movementsRes] = await Promise.all([
       supabaseAdmin
