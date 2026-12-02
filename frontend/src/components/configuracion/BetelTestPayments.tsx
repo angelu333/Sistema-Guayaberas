@@ -1,12 +1,14 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Button, Card } from "@/components/ui";
+import { Button } from "@/components/ui";
 import Link from "next/link";
 
 type Setup = {
   installation: { shipping_cents: number; postal_codes: string[]; accepting_orders: boolean };
   sellerId: string | null;
+  canConnect: boolean;
+  webhookUrl: string;
 };
 
 export function BetelTestPayments() {
@@ -17,20 +19,24 @@ export function BetelTestPayments() {
   const [message, setMessage] = useState("");
   const [messageType, setMessageType] = useState<"success" | "error">("success");
   const [busy, setBusy] = useState(false);
+  const [showConnect, setShowConnect] = useState(false);
+  const [connecting, setConnecting] = useState(false);
+  const [connectError, setConnectError] = useState("");
+  const [connectNotice, setConnectNotice] = useState("");
 
   useEffect(() => {
     const controller = new AbortController();
     async function load() {
       try {
-        const res = await fetch("/api/admin/test-checkout", { cache: "no-store", signal: controller.signal });
-        if (!res.ok) return;
+        const res = await fetch("/api/admin/test-checkout?view=settings", { cache: "no-store", signal: controller.signal });
+        if (!res.ok) throw new Error("No se pudo abrir la configuración. Verifica tu sesión.");
         const data: Setup = await res.json();
         if (controller.signal.aborted) return;
         setSetup(data);
         setShipping(String(data.installation.shipping_cents / 100));
         setCodes(data.installation.postal_codes.join(", "));
         setAccepting(data.installation.accepting_orders);
-      } catch { /* Solo visible para el administrador configurado. */ }
+      } catch (cause) { if (!controller.signal.aborted) { setMessage(cause instanceof Error ? cause.message : "No se pudo conectar."); setMessageType("error"); } }
     }
     void load();
     return () => controller.abort();
@@ -63,184 +69,91 @@ export function BetelTestPayments() {
     }
   }
 
-  if (!setup) return null;
+  async function connect(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const values = new FormData(form);
+    setConnecting(true); setConnectError(""); setConnectNotice("");
+    try {
+      const response = await fetch("/api/admin/test-checkout", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "connect", credentials: {
+          accessToken: values.get("accessToken"), webhookSecret: values.get("webhookSecret"),
+        } }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "No se pudo guardar la conexión.");
+      setSetup((previous) => previous && { ...previous, sellerId: data.sellerId });
+      form.reset();
+      setShowConnect(false);
+      setConnectNotice("Vendedor de prueba verificado y conexión guardada.");
+    } catch (cause) {
+      setConnectError(cause instanceof Error ? cause.message : "No se pudo verificar la cuenta.");
+    } finally { setConnecting(false); }
+  }
 
-  const isConnected = !!setup.sellerId;
+  if (!setup) return <p role={message ? "alert" : "status"} className="text-sm text-[#535e55]">{message || "Cargando configuración…"}</p>;
 
-  return (
-    <div className="space-y-6" style={{ fontFamily: "'Outfit', sans-serif" }}>
-
-      {/* Tarjeta: Estado de conexión con Mercado Pago */}
-      <div className={`overflow-hidden rounded-3xl border ${isConnected ? "border-[#86EFAC] bg-gradient-to-br from-[#F0FDF4] to-[#ECFDF5]" : "border-[#FDE68A] bg-gradient-to-br from-[#FFFBEB] to-[#FEF9EE]"}`}>
-        <div className="flex flex-wrap items-center gap-5 px-7 py-6 sm:px-10">
-          {/* Ícono de MP */}
-          <div className={`flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl text-3xl ${isConnected ? "bg-[#15803D]/10" : "bg-[#92400E]/10"}`}>
-            {isConnected ? "✅" : "🔗"}
-          </div>
-          <div className="flex-1 min-w-0">
-            <p className={`text-[11px] font-extrabold uppercase tracking-[0.2em] ${isConnected ? "text-[#166534]" : "text-[#92400E]"}`}>
-              Mercado Pago · {isConnected ? "Cuenta Conectada" : "Pendiente de Conectar"}
-            </p>
-            <h2 className="mt-0.5 text-xl font-extrabold text-[#26302B] sm:text-2xl">
-              {isConnected ? "Vendedor de Prueba Verificado" : "Conecta tu Cuenta de Prueba"}
-            </h2>
-            {isConnected && (
-              <p className="mt-1 font-mono text-sm text-[#15803D]">
-                ID: {setup.sellerId}
-              </p>
-            )}
-            {!isConnected && (
-              <p className="mt-1 text-sm text-[#8B7D6B]">
-                Vincula tu cuenta de Mercado Pago para empezar a recibir pagos en línea.
-              </p>
-            )}
-          </div>
-          {/* Badge de sandbox */}
-          <div className="shrink-0 rounded-xl border border-[#E0D7F5] bg-[#F5F3FF] px-3 py-2 text-center">
-            <p className="text-[10px] font-extrabold uppercase tracking-wider text-[#7C3AED]">🧪 Modo</p>
-            <p className="text-xs font-extrabold text-[#7C3AED]">Sandbox</p>
-          </div>
+  const input = "mt-2 min-h-11 w-full rounded-md border border-[#cdd4cb] bg-white px-3 text-sm focus:ring-2 focus:ring-[#486253]/30";
+  return <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(17rem,22rem)]">
+    <section className="space-y-4 rounded-xl border border-[#dedfd6] bg-white p-5 sm:p-7 xl:col-span-2">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h2 className="font-serif text-2xl text-[#26362e]">Conexión con Mercado Pago</h2>
+          <p className="mt-2 text-sm text-[#535e55]">{setup.sellerId ? `Vendedor de prueba verificado · ID ${setup.sellerId}` : "Conecta el vendedor de prueba de tu aplicación Checkout Pro."}</p>
         </div>
+        <Button type="button" variant={setup.sellerId ? "outline" : "primary"} aria-expanded={showConnect} disabled={connecting} onClick={() => {
+          setShowConnect(!showConnect); setConnectError("");
+        }}>{showConnect ? "Cerrar" : setup.sellerId ? "Actualizar conexión de prueba" : "Conectar cuenta de prueba"}</Button>
       </div>
-
-      {/* Formulario de configuración */}
-      <Card padding="md">
-        <form onSubmit={save} className="space-y-6">
-          {/* Título de sección */}
-          <div className="border-b border-[#E4DDD1] pb-4">
-            <h3 className="text-base font-extrabold text-[#26302B] flex items-center gap-2">
-              ⚙️ Configuración de Envíos y Pedidos
-            </h3>
-            <p className="mt-1 text-xs text-[#8B7D6B]">
-              Define el costo de envío y las zonas de cobertura para los pedidos en línea.
-            </p>
-          </div>
-
-          <div className="grid gap-5 sm:grid-cols-2">
-            {/* Costo de envío */}
-            <div className="space-y-1.5">
-              <label className="block text-xs font-extrabold uppercase tracking-wider text-[#6B7A71]">
-                Costo de Envío (MXN)
-              </label>
-              <div className="relative">
-                <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-extrabold text-[#C49A5A]">$</span>
-                <input
-                  type="number"
-                  min="0"
-                  max="1000"
-                  step="0.01"
-                  value={shipping}
-                  onChange={(e) => setShipping(e.target.value)}
-                  required
-                  className="w-full rounded-xl border border-[#DDD9D0] bg-[#FAFAF8] py-2.5 pl-8 pr-4 text-sm font-semibold text-[#26302B] transition-colors focus:border-[#556B5D] focus:outline-none focus:ring-2 focus:ring-[#556B5D]/20"
-                />
-              </div>
-              <p className="text-[11px] text-[#8B7D6B]">Cobro adicional por entrega a domicilio.</p>
-            </div>
-
-            {/* Códigos postales */}
-            <div className="space-y-1.5">
-              <label className="block text-xs font-extrabold uppercase tracking-wider text-[#6B7A71]">
-                Códigos Postales de Cobertura
-              </label>
-              <input
-                value={codes}
-                onChange={(e) => setCodes(e.target.value)}
-                required
-                placeholder="97000, 97100, 97200"
-                className="w-full rounded-xl border border-[#DDD9D0] bg-[#FAFAF8] px-4 py-2.5 text-sm font-semibold text-[#26302B] transition-colors focus:border-[#556B5D] focus:outline-none focus:ring-2 focus:ring-[#556B5D]/20"
-              />
-              <p className="text-[11px] text-[#8B7D6B]">Separados por coma. Solo para zonas de entrega activas.</p>
-            </div>
-          </div>
-
-          {/* Toggle: Aceptar pedidos */}
-          <div
-            className={`flex items-start gap-4 rounded-2xl border p-4 cursor-pointer transition-all ${accepting ? "border-[#86EFAC] bg-[#F0FDF4]" : "border-[#E4DDD1] bg-[#F8F6F1]"}`}
-            onClick={() => setAccepting((v) => !v)}
-          >
-            <div className={`mt-0.5 flex h-5 w-9 shrink-0 items-center rounded-full border-2 transition-all ${accepting ? "border-[#15803D] bg-[#15803D]" : "border-[#DDD9D0] bg-[#DDD9D0]"}`}>
-              <span className={`block h-3.5 w-3.5 rounded-full bg-white shadow transition-transform ${accepting ? "translate-x-4" : "translate-x-0.5"}`} />
-            </div>
-            <div>
-              <p className={`text-sm font-extrabold ${accepting ? "text-[#166534]" : "text-[#26302B]"}`}>
-                {accepting ? "Aceptando Pedidos en Línea" : "Pedidos en Línea Pausados"}
-              </p>
-              <p className="mt-0.5 text-xs text-[#8B7D6B]">
-                {accepting
-                  ? "Los clientes pueden completar compras desde el catálogo digital."
-                  : "El botón de pago no estará visible para los clientes."}
-              </p>
-            </div>
-          </div>
-          {/* Input oculto para el toggle (compatibilidad con formulario) */}
-          <input type="hidden" name="accepting" value={String(accepting)} />
-
-          {/* Mensaje de respuesta */}
-          {message && (
-            <div className={`flex items-center gap-3 rounded-xl border px-4 py-3 text-sm font-semibold ${messageType === "success" ? "border-[#86EFAC] bg-[#F0FDF4] text-[#166534]" : "border-red-200 bg-red-50 text-red-700"}`}>
-              <span>{messageType === "success" ? "✅" : "⚠️"}</span>
-              {message}
-            </div>
-          )}
-
-          {/* Botones de acción */}
-          <div className="flex flex-wrap items-center gap-3 pt-2">
-            <button
-              type="submit"
-              disabled={busy}
-              className="flex items-center gap-2 rounded-xl bg-[#26302B] px-6 py-2.5 text-sm font-extrabold text-white shadow-sm transition-all hover:bg-[#3A4A40] disabled:opacity-50 cursor-pointer"
-            >
-              {busy ? "Guardando…" : "💾 Guardar Configuración"}
-            </button>
-            <Link
-              href="/pedidos-prueba"
-              className="flex items-center gap-1.5 rounded-xl border border-[#DDD9D0] bg-white px-4 py-2.5 text-sm font-bold text-[#556B5D] transition-all hover:border-[#556B5D] hover:bg-[#F0F4F1]"
-            >
-              📦 Ver Pedidos en Línea
-            </Link>
-            <Link
-              href="/catalogo/betel-pruebas"
-              target="_blank"
-              className="flex items-center gap-1.5 rounded-xl border border-[#DDD9D0] bg-white px-4 py-2.5 text-sm font-bold text-[#556B5D] transition-all hover:border-[#C49A5A] hover:bg-[#FFFBEB]"
-            >
-              🛍️ Abrir Catálogo ↗
-            </Link>
-          </div>
-        </form>
-      </Card>
-
-      {/* Instrucciones */}
-      <Card padding="md">
-        <div className="space-y-4">
-          <h3 className="text-sm font-extrabold text-[#26302B] flex items-center gap-2">
-            💡 ¿Cómo conectar una cuenta real de Mercado Pago?
-          </h3>
-          <div className="space-y-3">
-            {[
-              { n: "1", text: "Entra a tu cuenta en", link: "https://www.mercadopago.com.mx/developers", linkText: "Mercado Pago Developers" },
-              { n: "2", text: "Crea una nueva aplicación o usa una existente" },
-              { n: "3", text: "Copia tu Access Token de Producción y pégalo en la sección de configuración" },
-              { n: "4", text: "Activa el switch de pedidos y tus clientes podrán pagar con tarjeta desde el catálogo" },
-            ].map((step) => (
-              <div key={step.n} className="flex items-start gap-3">
-                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#26302B] text-[11px] font-extrabold text-[#C49A5A]">
-                  {step.n}
-                </span>
-                <p className="text-xs text-[#6B7A71] leading-relaxed">
-                  {step.text}{" "}
-                  {step.link && (
-                    <a href={step.link} target="_blank" rel="noopener noreferrer"
-                      className="font-bold text-[#556B5D] underline underline-offset-2 hover:text-[#26302B]">
-                      {step.linkText}
-                    </a>
-                  )}
-                </p>
-              </div>
-            ))}
-          </div>
+      {connectNotice && <p role="status" className="text-sm text-[#364e40]">{connectNotice}</p>}
+      {showConnect && <div className="space-y-4 border-t border-[#dedfd6] pt-4">
+        <p className="text-sm text-[#535e55]">En <a className="font-medium underline underline-offset-4" href="https://www.mercadopago.com.mx/developers/panel/app" target="_blank" rel="noopener noreferrer">Mercado Pago Developers</a>, abre tu aplicación de Checkout Pro con Orders API y selecciona <strong>Prueba</strong>. Copia el Access Token de Credenciales y la firma secreta de Webhooks.</p>
+        <div className="rounded-md bg-[#f6f5f0] p-3 text-sm text-[#535e55]">
+          <p>En Webhooks de prueba, selecciona <strong>Order (Mercado Pago)</strong> y registra esta dirección.</p>
+          <code className="mt-1 block break-all text-xs text-[#26362e]">{setup.webhookUrl}</code>
         </div>
-      </Card>
-    </div>
-  );
+        {setup.canConnect ? <form onSubmit={connect} className="space-y-4">
+          <fieldset disabled={connecting} className="grid gap-4 md:grid-cols-2">
+            <label className="block text-sm font-medium">Access Token de prueba
+              <input name="accessToken" type="password" autoComplete="off" maxLength={512} required className={input} />
+            </label>
+            <label className="block text-sm font-medium">Firma secreta de Webhooks
+              <input name="webhookSecret" type="password" autoComplete="off" maxLength={64} required className={input} />
+            </label>
+          </fieldset>
+          <Button type="submit" loading={connecting}>Verificar y guardar conexión</Button>
+          {connectError && <p role="alert" className="text-sm text-[#843d32]">{connectError}</p>}
+        </form> : <p className="text-sm text-[#535e55]">La captura de credenciales todavía debe habilitarse en el servidor de Betel.</p>}
+      </div>}
+    </section>
+    <form onSubmit={save} className="space-y-6 rounded-xl border border-[#dedfd6] bg-white p-5 sm:p-7">
+      <div className="border-b border-[#dedfd6] pb-4">
+        <h2 className="font-serif text-2xl text-[#26362e]">Entrega y cobertura</h2>
+        <p className="mt-2 text-sm text-[#535e55]">Estos valores se aplican a los nuevos pedidos de prueba.</p>
+      </div>
+      <label className="block text-sm font-medium">Costo de envío (MXN)
+        <input type="number" min="0" max="1000" step="0.01" value={shipping} onChange={(event) => setShipping(event.target.value)} className={input} required />
+      </label>
+      <label className="block text-sm font-medium">Códigos postales con cobertura
+        <input value={codes} onChange={(event) => setCodes(event.target.value)} autoComplete="off" className={input} required aria-describedby="test-postal-help" />
+        <span id="test-postal-help" className="mt-2 block text-sm font-normal text-[#535e55]">Separa los códigos de cinco dígitos con comas.</span>
+      </label>
+      <label className="flex items-start gap-3 border-y border-[#dedfd6] py-4 text-sm font-medium">
+        <input type="checkbox" checked={accepting} onChange={(event) => setAccepting(event.target.checked)} className="mt-1 accent-[#486253]" />
+        Aceptar nuevos pedidos de prueba
+      </label>
+      <Button type="submit" loading={busy}>Guardar configuración</Button>
+      {message && <p role={messageType === "error" ? "alert" : "status"} className={messageType === "error" ? "text-sm text-[#843d32]" : "text-sm text-[#364e40]"}>{message}</p>}
+    </form>
+    <section className="space-y-4 rounded-xl border border-[#dedfd6] bg-[#edf0e9] p-5 sm:p-6">
+      <p className="text-sm font-medium text-[#535e55]">Entorno de prueba</p>
+      <h2 className="font-serif text-2xl text-[#26362e]">Pedidos de prueba</h2>
+      <p className="text-sm text-[#535e55]">Después de conectar y verificar los avisos, puedes comprobar un pedido con una tarjeta de prueba desde el catálogo.</p>
+      <nav aria-label="Accesos de la tienda de prueba" className="space-y-3 border-t border-[#d1d9ce] pt-4 text-sm font-medium">
+        <Link className="block underline underline-offset-4" href="/pedidos-prueba">Pedidos y envíos</Link>
+        <Link className="block underline underline-offset-4" href="/catalogo/betel-pruebas">Abrir catálogo de prueba</Link>
+      </nav>
+    </section>
+  </div>;
 }

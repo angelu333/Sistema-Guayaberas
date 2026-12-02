@@ -1,6 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
-import { checkoutConfig, checkoutHeaders, getOrder, reconcile, testInstallation } from "@/lib/mercado-pago/checkout";
+import { checkoutConfig, checkoutHeaders, getOrder, reconcile, testInstallation, checkoutWithTestConnection } from "@/lib/mercado-pago/checkout";
 import { TEST_TENANT_ID } from "@/lib/mercado-pago/checkout-validation";
 
 export const runtime = "nodejs";
@@ -15,6 +15,7 @@ export async function GET(req: NextRequest) {
   }
   try {
     await testInstallation(config!);
+    const connected = await checkoutWithTestConnection(config!);
     const { data, error } = await config!.db.from("checkout_orders").select("id")
       .eq("tenant_id", TEST_TENANT_ID).not("provider_id", "is", null)
       .in("status", ["pending", "paid", "partially_refunded"])
@@ -22,7 +23,7 @@ export async function GET(req: NextRequest) {
     if (error) throw error;
     let processed = 0;
     for (const row of data ?? []) {
-      try { await reconcile(config!, await getOrder(config!, row.id)); processed++; } catch { /* Retried by next run. */ }
+      try { await reconcile(connected, await getOrder(connected, row.id)); processed++; } catch { /* Retried by next run. */ }
     }
     return NextResponse.json({ processed, failed: (data?.length ?? 0) - processed }, { headers: checkoutHeaders });
   } catch {

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { ZodError } from "zod";
 import { NextRequest, NextResponse } from "next/server";
 import {
-  checkoutConfig, checkoutHeaders, CheckoutError, testInstallation, assertTestSeller, limit, createProviderOrder,
+  checkoutConfig, checkoutHeaders, CheckoutError, testInstallation, assertTestSeller, limit, createProviderOrder, checkoutWithTestConnection,
 } from "@/lib/mercado-pago/checkout";
 import { purchaseSchema, privateToken, TEST_TENANT_ID, type CheckoutOrder } from "@/lib/mercado-pago/checkout-validation";
 
@@ -15,11 +15,12 @@ export async function GET(req: NextRequest) {
   }
   try {
     const installation = await testInstallation(config);
+    const connected = await checkoutWithTestConnection(config);
     return NextResponse.json({
       enabled: installation.accepting_orders,
       shippingCents: installation.shipping_cents,
       postalCodes: installation.postal_codes,
-      connected: Boolean(config.BETEL_MP_TEST_ACCESS_TOKEN && config.BETEL_MP_TEST_SELLER_ID && config.BETEL_MP_TEST_WEBHOOK_SECRET),
+      connected: Boolean(connected.BETEL_MP_TEST_ACCESS_TOKEN && connected.BETEL_MP_TEST_SELLER_ID && connected.BETEL_MP_TEST_WEBHOOK_SECRET),
     }, { headers: checkoutHeaders });
   } catch {
     return NextResponse.json({ enabled: false }, { headers: checkoutHeaders });
@@ -41,7 +42,8 @@ export async function POST(req: NextRequest) {
     await testInstallation(config);
     await limit(config, "create-global", 30);
     await limit(config, "create:" + purchase.buyer.email.toLowerCase(), 5);
-    await assertTestSeller(config);
+    const connected = await checkoutWithTestConnection(config);
+    await assertTestSeller(connected);
     // Canonical payload binds a retry to the same buyer, address and variants.
     purchase.items.sort((a, b) => a.variantId.localeCompare(b.variantId));
     const requestHash = createHash("sha256").update(JSON.stringify(purchase)).digest("hex");
@@ -50,7 +52,7 @@ export async function POST(req: NextRequest) {
       p_expected_total_cents: purchase.expectedTotalCents,
     }).single();
     if (error) throw new CheckoutError("Actualiza el catálogo y revisa el precio, la existencia y el envío antes de continuar.", 409);
-    const order = await createProviderOrder(config, data as CheckoutOrder);
+    const order = await createProviderOrder(connected, data as CheckoutOrder);
     return NextResponse.json({
       id: order.id, token: privateToken(order.id, config.BETEL_TEST_SECRET), checkoutUrl: order.checkout_url,
     }, { headers: checkoutHeaders });

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import {
-  checkoutConfig, checkoutHeaders, CheckoutError, getOrder, limit, publicOrder, reconcile, testInstallation,
+  checkoutConfig, checkoutHeaders, CheckoutError, getOrder, limit, publicOrder, reconcile, testInstallation, checkoutWithTestConnection,
 } from "@/lib/mercado-pago/checkout";
 import { validToken } from "@/lib/mercado-pago/checkout-validation";
 
@@ -20,8 +20,8 @@ export async function POST(req: NextRequest, context: { params: Promise<{ id: st
     await limit(config, "status:" + id, 8);
     let order = await getOrder(config, id);
     let verifying = false;
-    try { order = await reconcile(config, order); } catch { verifying = true; }
-    return NextResponse.json({ ...publicOrder(order), verifying }, { headers: checkoutHeaders });
+    try { order = await reconcile(await checkoutWithTestConnection(config), order); } catch { verifying = true; }
+    return NextResponse.json({ ...await publicOrder(config, order), verifying }, { headers: checkoutHeaders });
   } catch (error) {
     const known = error instanceof CheckoutError;
     return NextResponse.json({ error: known ? error.message : "No se pudo consultar el pedido." },

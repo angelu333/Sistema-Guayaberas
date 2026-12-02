@@ -8,10 +8,7 @@ export function hashOAuthSecret(value: string) {
   return createHash("sha256").update(value).digest("base64url");
 }
 
-export function encryptSandboxCredentials(key: Buffer, context: string, tokens: {
-  accessToken: string;
-  refreshToken: string;
-}) {
+export function encryptSandboxCredentials(key: Buffer, context: string, tokens: Record<string, string>) {
   const iv = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", key, iv);
   cipher.setAAD(Buffer.from(context, "utf8"));

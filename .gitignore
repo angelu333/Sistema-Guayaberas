@@ -20,6 +20,8 @@ dist/
 frontend/.env.local
 frontend/.env.production
 backend/.env
+.env.migration-betel.local
+.migration-betel/
 
 # Logs
 npm-debug.log*
