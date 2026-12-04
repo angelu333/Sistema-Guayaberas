@@ -5,9 +5,10 @@ import { createPortal } from "react-dom";
 import Link from "next/link";
 import { ArrowLeft, ArrowRight, LockKeyhole, Shirt } from "lucide-react";
 import { Button } from "@/components/ui";
+import { checkoutStores, checkoutTargetForTenant } from "@/lib/mercado-pago/storefront";
 import type { PublicCartItem } from "./PublicCartDrawer";
 
-type Availability = { enabled: boolean; connected: boolean; shippingCents: number; postalCodes: string[] };
+type Availability = { enabled: boolean; connected: boolean; shippingCents: number; postalCodes?: string[] };
 const amount = (cents: number) => (cents / 100).toLocaleString("es-MX", { style: "currency", currency: "MXN" });
 const states = ["Aguascalientes", "Baja California", "Baja California Sur", "Campeche", "Chiapas", "Chihuahua", "Ciudad de México", "Coahuila", "Colima", "Durango", "Estado de México", "Guanajuato", "Guerrero", "Hidalgo", "Jalisco", "Michoacán", "Morelos", "Nayarit", "Nuevo León", "Oaxaca", "Puebla", "Querétaro", "Quintana Roo", "San Luis Potosí", "Sinaloa", "Sonora", "Tabasco", "Tamaulipas", "Tlaxcala", "Veracruz", "Yucatán", "Zacatecas"];
 const fields = [
@@ -30,21 +31,49 @@ function subscribeLastOrder(onChange: () => void) {
   return () => window.removeEventListener("storage", onChange);
 }
 
-function readLastOrder() {
-  try { return localStorage.getItem("betel-test-last-order") ?? ""; }
+function readLastOrder(storageKey?: string) {
+  if (!storageKey) return "";
+  try { return localStorage.getItem(storageKey) ?? ""; }
   catch { return ""; }
 }
 
-export function LastTestOrderLink({ tenantId }: { tenantId?: string }) {
-  const link = useSyncExternalStore(subscribeLastOrder, readLastOrder, () => "");
-  if (tenantId !== "11111111-1111-4111-8111-11111111be7e" ||
-      !/^\/catalogo\/betel-pruebas\/pedido\/[a-f0-9-]{36}#[A-Za-z0-9_-]{43}$/.test(link)) return null;
+const pilotKeysWithoutStorage = new Map<string, string>();
+
+function readPilotKey(storageKey: string) {
+  const key = window.location.hash.match(/^#compra-piloto=([A-Za-z0-9_-]{43})$/)?.[1];
+  if (key) {
+    try { sessionStorage.setItem(storageKey, key); }
+    catch { pilotKeysWithoutStorage.set(storageKey, key); }
+    window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
+    return key;
+  }
+  const fallback = pilotKeysWithoutStorage.get(storageKey) ?? null;
+  try { return sessionStorage.getItem(storageKey) ?? fallback; }
+  catch { return fallback; }
+}
+
+export function useCheckoutPilot(slug: string) {
+  useEffect(() => {
+    const store = [checkoutStores.avaris, checkoutStores.live].find((entry) => entry.slug === slug);
+    if (store) readPilotKey(store.pilotStorageKey);
+  }, [slug]);
+}
+
+export function LastOrderLink({ tenantId }: { tenantId?: string }) {
+  const target = checkoutTargetForTenant(tenantId);
+  const store = target ? checkoutStores[target] : null;
+  const link = useSyncExternalStore(subscribeLastOrder, () => readLastOrder(store?.lastOrderKey), () => "");
+  const path = link.match(/^\/catalogo\/([a-z0-9-]+)\/pedido\/[a-f0-9-]{36}#[A-Za-z0-9_-]{43}$/);
+  if (!store || path?.[1] !== store.slug) return null;
   return <Link href={link} prefetch={false} className="block p-4 text-center text-sm text-[#556B5D] underline">
-    Consultar mi último pedido de prueba
+    {target === "test" ? "Consultar mi último pedido de prueba" : "Consultar mi último pedido"}
   </Link>;
 }
 
 export function PublicCheckout({ items, tenantId }: { items: PublicCartItem[]; tenantId?: string }) {
+  const target = checkoutTargetForTenant(tenantId);
+  const store = target ? checkoutStores[target] : null;
+  const live = target !== "test";
   const [available, setAvailable] = useState<Availability | null>(null);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -54,6 +83,7 @@ export function PublicCheckout({ items, tenantId }: { items: PublicCartItem[]; t
   const [postalSuggestion, setPostalSuggestion] = useState<{ estado: string; municipio: string; asentamientos: { nombre: string }[] } | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
+  const pilotKey = useRef<string | null>(null);
   const purchase = useRef<{
     id: string; tenantId: string; buyer: Record<string, string>;
     expectedTotalCents: number;
@@ -65,7 +95,7 @@ export function PublicCheckout({ items, tenantId }: { items: PublicCartItem[]; t
   }, [open]);
 
   useEffect(() => {
-    if (!/^\d{5}$/.test(postalCode) || !available?.postalCodes.includes(postalCode)) return;
+    if (!available || !/^\d{5}$/.test(postalCode) || (!live && !available.postalCodes?.includes(postalCode))) return;
     const controller = new AbortController();
     fetch(`https://postali.app/api/v1/mx/cp/${postalCode}`, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(4000)]), credentials: "omit", referrerPolicy: "no-referrer" })
       .then((response) => response.ok ? response.json() : null)
@@ -76,28 +106,32 @@ export function PublicCheckout({ items, tenantId }: { items: PublicCartItem[]; t
       })
       .catch(() => {});
     return () => controller.abort();
-  }, [postalCode, available]);
+  }, [postalCode, available, live]);
 
   useEffect(() => {
+    if (!store) return;
     const controller = new AbortController();
+    if (live) pilotKey.current = readPilotKey(store.pilotStorageKey) ?? pilotKey.current;
+    const { api, tenantId: checkoutTenant } = store;
     async function load() {
       try {
-        const response = await fetch("/api/test-checkout?tenantId=" + encodeURIComponent(tenantId ?? ""),
-          { cache: "no-store", signal: controller.signal });
+        const response = await fetch(api + "?tenantId=" + encodeURIComponent(checkoutTenant),
+          { cache: "no-store", signal: controller.signal,
+            headers: pilotKey.current ? { "X-Betel-Pilot-Key": pilotKey.current } : {} });
         const data = await response.json();
         if (!controller.signal.aborted) setAvailable(data.enabled ? data : null);
       } catch { /* Checkout remains hidden if this tenant is not configured. */ }
     }
     void load();
     return () => controller.abort();
-  }, [tenantId]);
+  }, [store, live]);
 
   async function pay(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || !tenantId || !available) return;
+    if (busy || !store || !available) return;
     const form = new FormData(event.currentTarget);
     purchase.current ??= {
-      id: crypto.randomUUID(), tenantId,
+      id: crypto.randomUUID(), tenantId: store.tenantId,
       expectedTotalCents: items.reduce((sum, item) => sum + Math.round(item.unitPrice * 100) * item.quantity, 0)
         + available.shippingCents,
       buyer: Object.fromEntries(fields.map(([name]) => [name, String(form.get(name) ?? "").trim()])),
@@ -107,8 +141,9 @@ export function PublicCheckout({ items, tenantId }: { items: PublicCartItem[]; t
     setLocked(true);
     setError("");
     try {
-      const response = await fetch("/api/test-checkout", {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(purchase.current),
+      const response = await fetch(store.api, {
+        method: "POST", headers: { "Content-Type": "application/json",
+          ...(pilotKey.current ? { "X-Betel-Pilot-Key": pilotKey.current } : {}) }, body: JSON.stringify(purchase.current),
       });
       const data = await response.json();
       if (!response.ok) {
@@ -118,10 +153,10 @@ export function PublicCheckout({ items, tenantId }: { items: PublicCartItem[]; t
         }
         throw new Error(data.error || "No se pudo preparar el pago.");
       }
-      const trackingPath = "/catalogo/betel-pruebas/pedido/" + data.id + "#" + data.token;
-      try { localStorage.setItem("betel-test-last-order", trackingPath); }
+      const trackingPath = "/catalogo/" + store.slug + "/pedido/" + data.id + "#" + data.token;
+      try { localStorage.setItem(store.lastOrderKey, trackingPath); }
       catch { /* Private browsing may disable storage. Payment can continue. */ }
-      window.location.assign(data.checkoutUrl);
+      window.location.assign(data.checkoutUrl || trackingPath);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Error de conexion. Reintenta este mismo pedido.");
     } finally { setBusy(false); }
@@ -129,14 +164,14 @@ export function PublicCheckout({ items, tenantId }: { items: PublicCartItem[]; t
 
   if (!available) return null;
   const subtotal = items.reduce((sum, item) => sum + Math.round(item.unitPrice * 100) * item.quantity, 0);
-  const covered = available.postalCodes.includes(postalCode);
+  const covered = /^\d{5}$/.test(postalCode) && (live || available.postalCodes?.includes(postalCode));
   function close() { setOpen(false); setPostalCode(""); setPostalSuggestion(null); setError(""); }
   return (
     <div className="space-y-3">
       <Button fullWidth type="button" onClick={() => setOpen(true)} disabled={!available.connected}>
-        Comprar con tarjeta · Prueba
+        {live ? "Comprar con tarjeta" : "Comprar con tarjeta · Prueba"}
       </Button>
-      {!available.connected && <p className="text-xs text-[#6B7A71]">Mercado Pago de prueba pendiente de conectar.</p>}
+      {!available.connected && <p className="text-xs text-[#6B7A71]">{live ? "El pago con tarjeta no está disponible en este momento." : "Mercado Pago de prueba pendiente de conectar."}</p>}
       {open && createPortal(
         <dialog ref={dialog} aria-labelledby="checkout-title"
           onCancel={(event) => {
@@ -146,11 +181,11 @@ export function PublicCheckout({ items, tenantId }: { items: PublicCartItem[]; t
           className="fixed inset-0 m-0 h-full max-h-none w-full max-w-none overflow-y-auto bg-[#f6f5f0] text-[#26362e]">
           <div className="border-b border-[#dedfd6] bg-white"><div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-5 py-4 sm:px-9">
             <button type="button" disabled={locked || busy} onClick={close} className="inline-flex items-center gap-2 text-sm font-medium disabled:opacity-50"><ArrowLeft size={16} /> Volver al carrito</button>
-            <span className="text-sm text-[#535e55]">Compra de prueba</span>
+            <span className="text-sm text-[#535e55]">{live ? "Compra en línea" : "Compra de prueba"}</span>
           </div></div>
           <form ref={formRef} onSubmit={pay} className="mx-auto max-w-6xl px-5 py-8 sm:px-9 sm:py-12">
             <h2 id="checkout-title" className="font-serif text-4xl tracking-tight sm:text-5xl">Datos de envío</h2>
-            <p className="mt-3 max-w-lg text-sm leading-relaxed text-[#535e55]">Usa datos ficticios. Después de revisar tu pedido, podrás pagar con una tarjeta de prueba en Mercado Pago.</p>
+            <p className="mt-3 max-w-lg text-sm leading-relaxed text-[#535e55]">{live ? "Indica dónde entregaremos tu pedido en México. Después podrás pagar en Mercado Pago." : "Usa datos ficticios. Después de revisar tu pedido, podrás pagar con una tarjeta de prueba en Mercado Pago."}</p>
             <div className="mt-8 grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
             <div className="space-y-6 rounded-xl border border-[#dedfd6] bg-white p-5 sm:p-7">
             {[{ title: "Contacto", entries: fields.slice(0, 3) }, { title: "Dirección de entrega", entries: fields.slice(3) }].map(({ title, entries }) => (
@@ -185,7 +220,7 @@ export function PublicCheckout({ items, tenantId }: { items: PublicCartItem[]; t
             </fieldset>
             ))}
             <datalist id="postal-neighborhoods">{[...new Set(postalSuggestion?.asentamientos.map((item) => item.nombre))].map((name) => <option key={name} value={name} />)}</datalist>
-            <label className="flex items-start gap-3 text-sm text-[#535e55]"><input type="checkbox" required disabled={locked} className="mt-1 accent-[#486253]" /> Confirmo que usaré datos ficticios.</label>
+            {!live && <label className="flex items-start gap-3 text-sm text-[#535e55]"><input type="checkbox" required disabled={locked} className="mt-1 accent-[#486253]" /> Confirmo que usaré datos ficticios.</label>}
             </div>
             <aside className="space-y-4 rounded-xl border border-[#dedfd6] bg-white p-5 lg:sticky lg:top-6 sm:p-6">
               <h3 className="font-serif text-2xl">Tu pedido</h3>
@@ -199,8 +234,8 @@ export function PublicCheckout({ items, tenantId }: { items: PublicCartItem[]; t
                 <div className="flex justify-between"><dt>Envío</dt><dd>{amount(available.shippingCents)}</dd></div>
                 <div className="flex justify-between border-t border-[#eeeee8] pt-3 text-base font-semibold"><dt>Total estimado</dt><dd>{amount(subtotal + available.shippingCents)}</dd></div>
               </dl>
-            {postalCode.length === 5 && !covered && <p role="alert" className="text-sm text-red-700">
-              Sin cobertura para ese codigo. En esta prueba usa {available.postalCodes.join(", ")}.
+            {!live && postalCode.length === 5 && !covered && <p role="alert" className="text-sm text-red-700">
+              Sin cobertura para ese código. En esta prueba usa {available.postalCodes?.join(", ")}.
             </p>}
             {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
             <Button fullWidth type="submit" loading={busy} disabled={!covered}>{locked ? "Reintentar el mismo pedido" : "Continuar a Mercado Pago"}<ArrowRight size={16} /></Button>

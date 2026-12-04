@@ -21,6 +21,7 @@ import {
 import { useAuthStore } from "@/stores/auth.store";
 import { useTenantStore } from "@/stores/tenant.store";
 import { LocationSelector } from "@/components/layout/LocationSelector";
+import { checkoutStores, checkoutTargetForTenant } from "@/lib/mercado-pago/storefront";
 
 interface NavItem {
   label: string;
@@ -105,10 +106,15 @@ export function Sidebar({ isMobileOpen = false, onCloseMobile }: SidebarProps) {
   const filteredNavItems = navItems.filter(
     (item) => !item.roles || item.roles.includes(userRole)
   );
-  if (session?.tenantId === "11111111-1111-4111-8111-11111111be7e" && userRole === "admin") {
-    filteredNavItems.splice(filteredNavItems.length - 1, 0,
-      { label: "Pedidos y envíos", href: "/pedidos-prueba", icon: <Package className="w-[18px] h-[18px]" /> },
-      { label: "Mercado Pago", href: "/pagos-prueba", icon: <Receipt className="w-[18px] h-[18px]" /> });
+  const checkoutTarget = checkoutTargetForTenant(session?.tenantId);
+  if (checkoutTarget && userRole === "admin") {
+    const store = checkoutStores[checkoutTarget];
+    const checkoutPosition = checkoutTarget !== "test"
+      ? filteredNavItems.findIndex((item) => item.href === "/ventas") + 1
+      : filteredNavItems.length - 1;
+    filteredNavItems.splice(checkoutPosition, 0,
+      { label: "Pedidos y envíos", href: store.orders, icon: <Package className="w-[18px] h-[18px]" /> },
+      { label: "Mercado Pago", href: store.payments, icon: <Receipt className="w-[18px] h-[18px]" /> });
   }
 
   const sidebarContent = (

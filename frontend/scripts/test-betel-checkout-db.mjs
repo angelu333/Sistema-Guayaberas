@@ -78,6 +78,7 @@ try {
   await db.exec(sqlFile("INSTALAR_BETEL_PRUEBAS.sql"));
   await db.exec(sqlFile("migrations/025_pos_atomico_betel_pruebas.sql"));
   await db.exec(sqlFile("migrations/026_conexion_mercado_pago_prueba.sql"));
+  await db.exec(sqlFile("migrations/027_checkout_betel_produccion.sql"));
   assert.deepEqual((await db.query("SELECT has_column_privilege('anon', 'public.checkout_test_installation', 'mp_test_credentials', 'SELECT') AS anonymous, has_column_privilege('authenticated', 'public.checkout_test_installation', 'mp_test_credentials', 'SELECT') AS signed_in")).rows[0], { anonymous: false, signed_in: false });
   assert.deepEqual((await db.query("SELECT row_to_json(t) AS tenant FROM public.tenants t WHERE id=$1",[realTenant])).rows,snapshot.rows);
   if (actualReport) {
@@ -191,4 +192,164 @@ try {
   await db.exec("RESET ROLE; SELECT set_config('request.jwt.claim.role','',false)");
   assert.deepEqual((await db.query("SELECT row_to_json(t) AS tenant FROM public.tenants t WHERE id=$1",[realTenant])).rows,snapshot.rows);
   console.log("OK · profile privileges and direct API isolation");
+
+  const liveSettings = (await db.query("SELECT * FROM public.checkout_live_installation")).rows[0];
+  assert.equal(liveSettings.tenant_id, realTenant);
+  assert.equal(liveSettings.accepting_orders, false);
+  assert.equal(liveSettings.location_id, null);
+  const reserveLive = (id, variant = realVariant, postalCode = "44100") => db.query(
+    "SELECT (public.checkout_reserve_live($1,$2,$3,$4,$5)).*",
+    [id,id,JSON.stringify([{variantId:variant,quantity:1}]),JSON.stringify({ ...buyer, postalCode }),20000]);
+  await assert.rejects(reserveLive(randomUUID()), /Sucursal de envio no disponible/);
+  await assert.rejects(db.query("UPDATE public.checkout_live_installation SET accepting_orders=true"), /check constraint/);
+  await db.query("UPDATE public.checkout_live_installation SET accepting_orders=true, location_id=$1, mp_live_credentials='encrypted-fixture'",[realLocation]);
+  await assert.rejects(reserveLive(orderId),/Pedido diferente/);
+  await assert.rejects(reserveLive(randomUUID(),regular),/query returned no rows/);
+  await assert.rejects(reserveLive(randomUUID(),realVariant,"4410"),/Envio no disponible/);
+  const rejectedLiveId = randomUUID();
+  await reserveLive(rejectedLiveId,realVariant,"22000");
+  await db.query("UPDATE public.checkout_orders SET provider_id='ORD01LIVEREJECTED' WHERE id=$1",[rejectedLiveId]);
+  await apply(rejectedLiveId,"ORD01LIVEREJECTED","rejected","2026-12-02T11:00:00Z",true);
+  const liveId=randomUUID();
+  await reserveLive(liveId);
+  await assert.rejects(reserveLive(randomUUID()),/Existencia insuficiente/);
+  await assert.rejects(reserve(liveId,last,1,liveId),/Pedido diferente/);
+  const liveSeller=randomUUID();
+  await db.query("INSERT INTO auth.users(id) VALUES($1)",[liveSeller]);
+  await db.query("INSERT INTO public.user_profiles(id,tenant_id,location_id,full_name,role) VALUES($1,$2,$3,'Vendedor fixture','seller')",[liveSeller,realTenant,realLocation]);
+  await db.query("SELECT set_config('request.jwt.claim.sub',$1,false)",[liveSeller]);
+  await db.exec("SET ROLE authenticated; SELECT set_config('request.jwt.claim.role','authenticated',false)");
+  await assert.rejects(db.query("SELECT mp_live_credentials FROM public.checkout_live_installation"),/permission denied/);
+  await assert.rejects(db.query("INSERT INTO public.ventas(tenant_id,ticket_number,total) VALUES($1,'STALLED-POS',200)",[realTenant]),/Actualiza el sistema/);
+  await assert.rejects(db.query("SELECT public.checkout_complete_live_pos_sale($1,$2,$3,NULL,0,'POS fixture',NULL)",
+    [liveSeller,JSON.stringify([{variantId:realVariant,quantity:1,unitPrice:200,discountPercent:0}]),JSON.stringify([{method:"cash",amount:200}])]),/reservadas/);
+  await db.exec("RESET ROLE; SELECT set_config('request.jwt.claim.role','',false)");
+  await db.query("UPDATE public.checkout_orders SET provider_id='ORD01LIVEFIXTURE' WHERE id=$1",[liveId]);
+  await db.query("UPDATE public.checkout_live_installation SET accepting_orders=false");
+  await apply(liveId,"ORD01LIVEFIXTURE","paid","2026-12-02T12:00:00Z",true);
+  await apply(liveId,"ORD01LIVEFIXTURE","paid","2026-12-02T12:00:01Z",true);
+  const liveSale=(await db.query("SELECT notes,total FROM public.ventas WHERE tenant_id=$1",[realTenant])).rows;
+  assert.deepEqual(liveSale,[{notes:"Catálogo · Mercado Pago",total:"200.00"}]);
+  assert.equal((await db.query("SELECT quantity FROM public.existencias WHERE variant_id=$1",[realVariant])).rows[0].quantity,0);
+  await assert.rejects(reserveLive(randomUUID()),/Envio no disponible/);
+  // A cashier without a fixed branch keeps the existing first-branch fallback.
+  await db.query("UPDATE public.user_profiles SET location_id=NULL WHERE id=$1",[liveSeller]);
+  await db.query("INSERT INTO public.movimientos_inventario(tenant_id,variant_id,location_id,type,quantity) VALUES($1,$2,$3,'ENTRADA',1)",
+    [realTenant,realVariant,realLocation]);
+  await db.exec("SET ROLE authenticated; SELECT set_config('request.jwt.claim.role','authenticated',false)");
+  const livePosSale = (await db.query("SELECT public.checkout_complete_live_pos_sale($1,$2,$3,NULL,0,'POS fixture',NULL) AS sale",
+    [liveSeller,JSON.stringify([{variantId:realVariant,quantity:1,unitPrice:200,discountPercent:0}]),JSON.stringify([{method:"cash",amount:200}])])).rows[0].sale;
+  assert.ok(livePosSale.saleId);
+  await db.exec("RESET ROLE; SELECT set_config('request.jwt.claim.role','',false)");
+  assert.equal((await db.query("SELECT location_id FROM public.ventas WHERE id=$1",[livePosSale.saleId])).rows[0].location_id,realLocation);
+  console.log("OK · live checkout disabled by default, tenant isolation, real stock reservation, atomic POS, one sale while paused");
+
+  const avaris="37e0744c-f7fe-4e4d-8d99-aeaf4ba7aa06";
+  await db.query("INSERT INTO public.tenants(id,name,slug) VALUES($1,'Avaris fixture','avaris-moda-atemporal')",[avaris]);
+  const avarisLocation=(await db.query("SELECT id FROM public.ubicaciones WHERE tenant_id=$1 LIMIT 1",[avaris])).rows[0].id;
+  const avarisProduct=randomUUID(), avarisVariant=randomUUID();
+  await db.query("INSERT INTO public.productos(id,tenant_id,name) VALUES($1,$2,'Avaris fixture')",[avarisProduct,avaris]);
+  await db.query("INSERT INTO public.variantes_producto(id,tenant_id,product_id,sku,sale_price) VALUES($1,$2,$3,'AVARIS-FIXTURE',200)",[avarisVariant,avaris,avarisProduct]);
+  await db.query("INSERT INTO public.movimientos_inventario(tenant_id,variant_id,location_id,type,quantity) VALUES($1,$2,$3,'ENTRADA',1)",
+    [avaris,avarisVariant,avarisLocation]);
+  const betelBefore=(await db.query("SELECT * FROM public.checkout_live_installation WHERE tenant_id=$1",[realTenant])).rows[0];
+  await db.exec(sqlFile("migrations/028_checkout_avaris_produccion.sql"));
+  await db.exec(sqlFile("migrations/028_checkout_avaris_produccion.sql"));
+  assert.deepEqual((await db.query("SELECT * FROM public.checkout_live_installation WHERE tenant_id=$1",[realTenant])).rows[0],betelBefore);
+  const avarisConfig=(await db.query("SELECT accepting_orders,location_id,mp_live_credentials FROM public.checkout_live_installation WHERE tenant_id=$1",[avaris])).rows[0];
+  assert.deepEqual(avarisConfig,{accepting_orders:false,location_id:null,mp_live_credentials:null});
+  const reserveAvaris=(id,variant=avarisVariant)=>db.query("SELECT (public.checkout_reserve_avaris($1,$2,$3,$4,$5)).*",
+    [id,id,JSON.stringify([{variantId:variant,quantity:1}]),JSON.stringify({...buyer,postalCode:"64000"}),22500]);
+  await db.query("UPDATE public.checkout_live_installation SET accepting_orders=true,location_id=$1,shipping_cents=2500,mp_live_credentials='avaris-fixture' WHERE tenant_id=$2",
+    [avarisLocation,avaris]);
+  await assert.rejects(reserveAvaris(liveId),/Pedido diferente/);
+  await assert.rejects(reserveAvaris(randomUUID(),realVariant),/query returned no rows/);
+  const avarisOrder=randomUUID();
+  assert.equal((await reserveAvaris(avarisOrder)).rows[0].tenant_id,avaris);
+  await assert.rejects(reserveAvaris(randomUUID()),/Existencia insuficiente/);
+  const avarisSeller=randomUUID();
+  await db.query("INSERT INTO auth.users(id) VALUES($1)",[avarisSeller]);
+  await db.query("INSERT INTO public.user_profiles(id,tenant_id,location_id,full_name,role) VALUES($1,$2,$3,'Caja Avaris fixture','seller')",
+    [avarisSeller,avaris,avarisLocation]);
+  await db.query("SELECT set_config('request.jwt.claim.sub',$1,false)",[avarisSeller]);
+  await db.exec("SET ROLE authenticated; SELECT set_config('request.jwt.claim.role','authenticated',false)");
+  await assert.rejects(db.query("SELECT public.checkout_complete_live_pos_sale($1,$2,$3,NULL,0,'POS Avaris',NULL)",
+    [avarisSeller,JSON.stringify([{variantId:avarisVariant,quantity:1,unitPrice:200,discountPercent:0}]),JSON.stringify([{method:"cash",amount:200}])]),/reservadas/);
+  await db.exec("RESET ROLE; SELECT set_config('request.jwt.claim.role','',false)");
+  await db.query("UPDATE public.checkout_orders SET provider_id='ORDAVARISFIXTURE' WHERE id=$1",[avarisOrder]);
+  await apply(avarisOrder,"ORDAVARISFIXTURE","paid","2026-12-03T12:00:00Z",true);
+  await apply(avarisOrder,"ORDAVARISFIXTURE","paid","2026-12-03T12:01:00Z",true);
+  assert.equal((await db.query("SELECT count(*)::int AS n FROM public.ventas WHERE tenant_id=$1",[avaris])).rows[0].n,1);
+  assert.equal((await db.query("SELECT quantity FROM public.existencias WHERE variant_id=$1",[avarisVariant])).rows[0].quantity,0);
+  assert.deepEqual((await db.query("SELECT * FROM public.checkout_live_installation WHERE tenant_id=$1",[realTenant])).rows[0],betelBefore);
+  console.log("OK · Avaris uses its own disabled-by-default configuration, POS, inventory and sales");
+
+  await db.exec(sqlFile("migrations/029_avaris_order_emails.sql"));
+  const claimEmails = () => db.query("SELECT * FROM public.claim_avaris_checkout_emails()");
+  const emailRows = () => db.query("SELECT order_id,event,state FROM public.checkout_email_jobs ORDER BY event");
+  const setShipment = (id, fulfillment, carrier, tracking) => db.query(
+    "UPDATE public.checkout_orders SET fulfillment=$2,carrier=$3,tracking=$4 WHERE id=$1",
+    [id,fulfillment,carrier,tracking]);
+  await setShipment(avarisOrder,"shipped","Estafeta","0000000012345678901234");
+  assert.equal((await emailRows()).rows.length,0);
+  assert.equal((await claimEmails()).rows.length,0);
+  await db.query("UPDATE public.checkout_live_installation SET email_notifications_enabled=true WHERE tenant_id=$1",[avaris]);
+  await db.query("INSERT INTO public.movimientos_inventario(tenant_id,variant_id,location_id,type,quantity) VALUES($1,$2,$3,'ENTRADA',1)",
+    [avaris,avarisVariant,avarisLocation]);
+  const rejectedEmailOrder=randomUUID();
+  await reserveAvaris(rejectedEmailOrder);
+  await db.query("UPDATE public.checkout_orders SET provider_id='ORDAVARISEMAILREJECTED' WHERE id=$1",[rejectedEmailOrder]);
+  assert.equal((await emailRows()).rows.length,0);
+  await apply(rejectedEmailOrder,"ORDAVARISEMAILREJECTED","rejected","2026-12-04T12:00:00Z",true);
+  assert.equal((await emailRows()).rows.length,0);
+  const emailOrder=randomUUID();
+  await reserveAvaris(emailOrder);
+  await db.exec("SET ROLE service_role");
+  await db.query("UPDATE public.checkout_orders SET provider_id='ORDAVARISEMAILPAID' WHERE id=$1",[emailOrder]);
+  await apply(emailOrder,"ORDAVARISEMAILPAID","paid","2026-12-04T12:01:00Z",false);
+  await apply(emailOrder,"ORDAVARISEMAILPAID","paid","2026-12-04T12:01:00Z",true);
+  await setShipment(emailOrder,"shipped","Estafeta","0000000012345678901234");
+  await setShipment(emailOrder,"shipped","Estafeta","0000000012345678901234");
+  await setShipment(emailOrder,"delivered","Estafeta","0000000012345678901234");
+  await setShipment(liveId,"shipped","Estafeta","0000000012345678901234");
+  assert.deepEqual((await emailRows()).rows,[
+    {order_id:emailOrder,event:"order_shipped",state:"pending"},
+    {order_id:emailOrder,event:"purchase_confirmed",state:"pending"},
+  ]);
+
+  await db.exec("RESET ROLE; SET ROLE authenticated");
+  await assert.rejects(emailRows(),/permission denied/);
+  await assert.rejects(claimEmails(),/permission denied/);
+  await db.exec("RESET ROLE; SET ROLE service_role");
+  const purchaseEmail = (await claimEmails()).rows[0];
+  assert.equal(purchaseEmail.event,"purchase_confirmed");
+  assert.equal(purchaseEmail.attempts,1);
+  assert.equal((await claimEmails()).rows.length,0);
+  await db.query("UPDATE public.checkout_email_jobs SET lease_until=now()-interval '1 second' WHERE id=$1",[purchaseEmail.id]);
+  const retryEmail = (await claimEmails()).rows[0];
+  assert.equal(retryEmail.id,purchaseEmail.id);
+  assert.equal(retryEmail.attempts,2);
+  assert.notEqual(retryEmail.lease_token,purchaseEmail.lease_token);
+  await db.query("UPDATE public.checkout_email_jobs SET state='sent' WHERE id=$1",[purchaseEmail.id]);
+  const shipmentEmail = (await claimEmails()).rows[0];
+  assert.equal(shipmentEmail.event,"order_shipped");
+  await db.query("UPDATE public.checkout_email_jobs SET lease_until=NULL,first_attempt_at=now()-interval '24 hours' WHERE id=$1",[shipmentEmail.id]);
+  assert.equal((await claimEmails()).rows.length,0);
+  assert.equal((await emailRows()).rows[0].state,"failed");
+  await db.exec("RESET ROLE");
+  console.log("OK · Avaris queues each email once, respects activation, orders the notices and limits retries");
+
+  await db.exec(sqlFile("migrations/030_avaris_gmail_and_payment_disconnect.sql"));
+  await db.exec("SET ROLE service_role");
+  const disconnect = async (id) => (await db.query("SELECT public.checkout_disconnect_mercado_pago($1) AS done",[id])).rows[0].done;
+  assert.equal(await disconnect(avaris),false);
+  assert.equal((await db.query("SELECT mp_live_credentials FROM public.checkout_live_installation WHERE tenant_id=$1",[avaris])).rows[0].mp_live_credentials,"avaris-fixture");
+  await setShipment(avarisOrder,"delivered","Estafeta","0000000012345678901234");
+  assert.equal(await disconnect(avaris),true);
+  assert.deepEqual((await db.query("SELECT accepting_orders,mp_live_credentials FROM public.checkout_live_installation WHERE tenant_id=$1",[avaris])).rows[0],
+    {accepting_orders:false,mp_live_credentials:null});
+  assert.equal((await emailRows()).rows.length,2);
+  assert.equal((await db.query("SELECT gmail_address FROM public.checkout_live_installation WHERE tenant_id=$1",[avaris])).rows[0].gmail_address,null);
+  await db.exec("RESET ROLE");
+  console.log("OK · Mercado Pago unlink guards open orders and preserves order and email history");
 } finally {await db.close();}

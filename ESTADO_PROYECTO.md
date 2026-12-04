@@ -27,7 +27,7 @@ npm install
 npm run dev:frontend
 ```
 
-El servidor normal abre en `http://localhost:3005`. Desde `frontend` también funcionan `npm run dev`, `npm run lint` y `npm run build`. El comando `test` de la raíz apunta a un script ausente en el paquete del frontend. Usa las pruebas específicas de la sección de verificación. Consulta [las instrucciones de Next.js del repositorio](frontend/AGENTS.md) al editar el frontend.
+El servidor normal abre en `http://localhost:3005`. Desde `frontend` también funcionan `npm run dev`, `npm run lint` y `npm run build`. `npm test` ejecuta las regresiones locales de cotizaciones y pagos sin conectarse a tiendas reales. Consulta [las instrucciones de Next.js del repositorio](frontend/AGENTS.md) al editar el frontend.
 
 Configura `frontend/.env.local` para desarrollo y las variables equivalentes en el despliegue correspondiente:
 
@@ -71,6 +71,10 @@ El catálogo ficticio `/catalogo/betel-pruebas` usa otro tenant (`11111111-1111-
 - **Validación pendiente en el despliegue.** Confirmar la versión publicada, si la 026 ya se aplicó y si existe conexión activa. Comprobar la llegada de un webhook firmado, compras aprobadas y rechazadas, reservas y su efecto sobre ventas y stock. El endpoint `/api/test-checkout/reconcile` queda disponible para un programador externo con el secreto correspondiente.
 
 La [guía de Betel Pruebas](backend/supabase/BETEL_PRUEBAS.md) contiene instalación, variables y casos de aceptación. La [preparación histórica de OAuth](backend/supabase/MERCADO_PAGO_SANDBOX.md) documenta el experimento anterior a este piloto.
+
+El [procedimiento para activar la tienda oficial de Betel](backend/supabase/BETEL_PRODUCCION.md) cubre la migración 027, la conexión con la cuenta real y la compra controlada. La instalación de cobros oficiales inicia pausada.
+
+La [guía de cobros para Avaris](backend/supabase/AVARIS_PRODUCCION.md) cubre la migración 028 y la conexión de su tienda con Mercado Pago. Avaris tiene rutas propias de administración, cobro y notificaciones dentro del mismo despliegue.
 
 ## Verificación local
 

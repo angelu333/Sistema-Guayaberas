@@ -1,6 +1,6 @@
 "use client";
 
-import { LastTestOrderLink } from "@/components/catalogo/PublicCheckout";
+import { LastOrderLink, useCheckoutPilot } from "@/components/catalogo/PublicCheckout";
 
 import { useEffect, useState, useCallback, useMemo, use } from "react";
 import { useSearchParams, useRouter, usePathname } from "next/navigation";
@@ -37,7 +37,13 @@ import { ProductDetailModal } from "@/components/catalogo/ProductDetailModal";
 import { PublicCartDrawer, type PublicCartItem } from "@/components/catalogo/PublicCartDrawer";
 import { Suspense } from "react";
 
+function publicCatalogShareUrl() {
+  const { origin, pathname, search, hash } = window.location;
+  return origin + pathname + search + (hash.startsWith("#compra-piloto=") ? "" : hash);
+}
+
 function PublicCatalogContent({ slug }: { slug: string }) {
+  useCheckoutPilot(slug);
   const searchParams = useSearchParams();
   const router = useRouter();
   const pathname = usePathname();
@@ -152,13 +158,13 @@ function PublicCatalogContent({ slug }: { slug: string }) {
   const clearAllFilters = () => router.replace(pathname);
 
   const handleCopyLink = () => {
-    navigator.clipboard.writeText(window.location.href);
+    navigator.clipboard.writeText(publicCatalogShareUrl());
     setCopiedLink(true);
     setTimeout(() => setCopiedLink(false), 2500);
   };
 
   const handleShareWhatsApp = () => {
-    const url = typeof window !== "undefined" ? window.location.href : "";
+    const url = publicCatalogShareUrl();
     const text = `¡Hola! Te invito a ver nuestro catálogo digital de guayaberas de ${tenantInfo?.name || "nuestra tienda"}: ${url}`;
     window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, "_blank", "noopener,noreferrer");
   };
@@ -797,7 +803,7 @@ function PublicCatalogContent({ slug }: { slug: string }) {
         onAddToCart={handleAddToCart}
       />
 
-      <LastTestOrderLink tenantId={tenantInfo?.id} />
+      <LastOrderLink tenantId={tenantInfo?.id} />
       {/* Drawer / Flotante de Carrito de Pedido Múltiple */}
       <PublicCartDrawer
         items={cartItems}

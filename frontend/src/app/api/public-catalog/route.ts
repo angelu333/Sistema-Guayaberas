@@ -1,6 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 import { NextRequest, NextResponse } from "next/server";
-import { TEST_TENANT_ID } from "@/lib/mercado-pago/checkout-validation";
+import { checkoutTargetForTenant } from "@/lib/mercado-pago/storefront";
 
 const supabaseAdmin = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -169,7 +169,7 @@ export async function GET(req: NextRequest) {
       const curr = stockMap.get(st.variant_id) || 0;
       stockMap.set(st.variant_id, curr + (st.quantity || 0));
     });
-    if (tenantId === TEST_TENANT_ID) {
+    if (checkoutTargetForTenant(tenantId)) {
       const { data: reservations } = await supabaseAdmin.from("checkout_reservations")
         .select("variant_id,quantity,checkout_orders!inner(tenant_id)")
         .eq("checkout_orders.tenant_id", tenantId);

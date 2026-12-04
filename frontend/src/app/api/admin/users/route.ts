@@ -233,7 +233,7 @@ export async function PUT(req: NextRequest) {
     // reset from the employee panel, which still uses the legacy profile roles.
     if (typeof userId === "string" &&
         (Object.hasOwn(getSandboxConfig()?.admins ?? {}, userId) ||
-         checkoutConfig()?.BETEL_TEST_ADMIN_IDS.includes(userId))) {
+         checkoutConfig()?.adminIds?.includes(userId))) {
       return NextResponse.json({ error: "Esta cuenta de pruebas se administra desde el servidor." }, { status: 403 });
     }
 
@@ -306,7 +306,7 @@ export async function DELETE(req: NextRequest) {
       return NextResponse.json({ error: "Falta userId." }, { status: 400 });
     }
 
-    if (checkoutConfig()?.BETEL_TEST_ADMIN_IDS.includes(userId)) {
+    if (checkoutConfig()?.adminIds?.includes(userId)) {
       return NextResponse.json({ error: "Esta cuenta de pruebas se administra desde el servidor." }, { status: 403 });
     }
 

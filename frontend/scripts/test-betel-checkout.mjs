@@ -12,15 +12,22 @@ function load(path,imports={}){
   const source=readFileSync(new URL(path,import.meta.url),"utf8");
   const js=ts.transpile(source,{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022});
   const exports={};
-  compileFunction(js,["exports","require"])(exports,(name)=>Object.hasOwn(imports,name)?imports[name]:require(name));
+  compileFunction(js,["exports","require"])(exports,(name)=>{
+    if (Object.hasOwn(imports,name)) return imports[name];
+    if (name === "@/lib/mercado-pago/storefront") return storefront;
+    if (name.startsWith("@/lib/mercado-pago/routes/")) return load("../src/" + name.slice(2) + ".ts",imports);
+    return require(name);
+  });
   return exports;
 }
-const validation=load("../src/lib/mercado-pago/checkout-validation.ts");
+const storefront=load("../src/lib/mercado-pago/storefront.ts");
+const validation=load("../src/lib/mercado-pago/checkout-validation.ts",{"./storefront":storefront});
 const checkout=load("../src/lib/mercado-pago/checkout.ts",{
-  "./checkout-validation":validation,"@/lib/supabase/server":{},
+  "./checkout-validation":validation,"./storefront":storefront,"@/lib/supabase/server":{},
   "./sandbox-crypto":load("../src/lib/mercado-pago/sandbox-crypto.ts"),
 });
-const tenantId=validation.TEST_TENANT_ID;
+const tenantId=storefront.TEST_TENANT_ID;
+const testCheckoutConfig={mode:"test",tenantId,slug:storefront.TEST_SLUG,origin:"https://betel.example.com"};
 const order={
   id:randomUUID(),tenant_id:tenantId,items:[{variantId:randomUUID(),title:"Guayabera ficticia",unitCents:10000,quantity:1}],
   subtotal_cents:10000,shipping_cents:15000,total_cents:25000,
@@ -33,6 +40,110 @@ const providerOrder={
   total_amount:"250.00",status:"created",status_detail:"created",total_paid_amount:"0.00",
   checkout_url:"https://www.mercadopago.com.mx/checkout/v1/redirect?order_id=ORDTST12345LOCAL",
 };
+
+test("the official store uses a different payment environment and identifies its own seller", () => {
+  const liveId = "ORD01LIVEFIXTURE";
+  const liveOrder = { ...order, tenant_id: storefront.LIVE_TENANT_ID };
+  const payment = { ...providerOrder, id: liveId };
+  assert.equal(validation.validateProviderOrder(payment, liveOrder, "100", true).id, liveId);
+  assert.throws(() => validation.validateProviderOrder(providerOrder, liveOrder, "100", true));
+  assert.throws(() => validation.validateProviderOrder(payment, liveOrder, "200", true));
+  assert.throws(() => validation.validateProviderOrder(payment, order, "100"));
+  const input = { id: order.id, expectedTotalCents: 25000, buyer: order.buyer,
+    items: [{ variantId: order.items[0].variantId, quantity: 1 }] };
+  assert.equal(validation.livePurchaseSchema.safeParse({ ...input, tenantId }).success, false);
+  assert.equal(validation.livePurchaseSchema.safeParse({ ...input, tenantId: storefront.LIVE_TENANT_ID }).success, true);
+});
+
+test("a production order cannot use test credentials or a different tenant", async (t) => {
+  const config = { ...testCheckoutConfig, mode: "live", tenantId: storefront.LIVE_TENANT_ID,
+    slug: storefront.LIVE_SLUG, accessToken: "local-live-fixture", sellerId: "100", webhookSecret: "local-secret" };
+  const fetch = t.mock.method(globalThis, "fetch", async (url) => {
+    assert.ok(url.endsWith("/users/me"));
+    return Response.json({ id: 100, site_id: "MLM", tags: ["test_user"] });
+  });
+  await assert.rejects(checkout.createProviderOrder(config, order), /otra tienda/);
+  assert.equal(fetch.mock.callCount(), 0);
+  await assert.rejects(checkout.createProviderOrder(config, { ...order, tenant_id: config.tenantId }), /otro entorno/);
+  assert.equal(fetch.mock.callCount(), 1);
+});
+
+test("the official checkout rejects the pilot and reserves stock through the official endpoint", async () => {
+  const liveOrder = { ...order, tenant_id: storefront.LIVE_TENANT_ID, status: "pending", checkout_url: "https://example.test" };
+  let reservations = 0;
+  const config = { ...testCheckoutConfig, mode: "live", tenantId: liveOrder.tenant_id,
+    secret: "l".repeat(43), pilotKey: "p".repeat(43), db: {
+    rpc(name, args) {
+      assert.equal(name, "checkout_reserve_live");
+      assert.equal(args.p_id, liveOrder.id);
+      reservations++;
+      return { single: async () => ({ data: liveOrder, error: null }) };
+    },
+  } };
+  const route = load("../src/app/api/checkout/route.ts",{
+    "@/lib/mercado-pago/checkout-validation": validation,
+    "@/lib/mercado-pago/checkout": {
+      ...checkout,
+      checkoutConfig: (mode) => { assert.equal(mode,"live"); return config; },
+      checkoutInstallation: async () => ({}), limit: async () => {},
+      assertSeller: async () => "100",
+      createProviderOrder: async (_config, reserved) => reserved,
+    },
+  });
+  const purchase = (tenant, key) => route.POST(new NextRequest(config.origin + "/api/checkout", {
+    method: "POST", headers: { origin: config.origin, "Content-Type": "application/json", "X-Betel-Pilot-Key": key },
+    body: JSON.stringify({ id: liveOrder.id, tenantId: tenant, expectedTotalCents: 25000, buyer: order.buyer,
+      items: [{ variantId: order.items[0].variantId, quantity: 1 }] }),
+  }));
+  const responseWithoutKey = await route.GET(new NextRequest(config.origin + "/api/checkout?tenantId=" + config.tenantId));
+  assert.deepEqual(await responseWithoutKey.json(), { enabled: false });
+  assert.equal((await purchase(config.tenantId, "")).status, 404);
+  assert.equal((await purchase(config.tenantId, "x".repeat(43))).status, 404);
+  assert.equal((await purchase(tenantId, config.pilotKey)).status, 400);
+  assert.equal(reservations, 0);
+  const response = await purchase(config.tenantId, config.pilotKey);
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).token, validation.privateToken(order.id, config.secret));
+  assert.equal(reservations, 1);
+});
+
+test("Avaris rejects a Betel cart and uses its own reservation and receipt", async () => {
+  const avaris = storefront.checkoutStores.avaris;
+  const config = { ...testCheckoutConfig, mode: "live", tenantId: avaris.tenantId,
+    slug: avaris.slug, secret: "a".repeat(43), pilotKey: "p".repeat(43) };
+  let reservations = 0;
+  config.db = {
+    rpc(name, { p_id }) {
+      assert.equal(name, "checkout_reserve_avaris");
+      reservations++;
+      return { single: async () => ({
+        data: { ...order, id: p_id, tenant_id: config.tenantId, status: "pending", checkout_url: "https://example.test" },
+        error: null,
+      }) };
+    },
+  };
+  const route = load("../src/app/api/checkout-avaris/route.ts", {
+    "@/lib/mercado-pago/checkout-validation": validation,
+    "@/lib/mercado-pago/checkout": {
+      ...checkout,
+      checkoutConfig: (target) => { assert.equal(target, "avaris"); return config; },
+      checkoutInstallation: async () => ({}), limit: async () => {}, assertSeller: async () => "100",
+      createProviderOrder: async (_config, reserved) => reserved,
+    },
+  });
+  const purchase = (tenant) => route.POST(new NextRequest(config.origin + avaris.api, {
+    method: "POST", headers: { origin: config.origin, "X-Betel-Pilot-Key": config.pilotKey },
+    body: JSON.stringify({ id: order.id, tenantId: tenant, expectedTotalCents: 25000, buyer: order.buyer,
+      items: [{ variantId: order.items[0].variantId, quantity: 1 }] }),
+  }));
+  assert.equal((await purchase(storefront.LIVE_TENANT_ID)).status, 400);
+  assert.equal(reservations, 0);
+  const response = await purchase(avaris.tenantId);
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.equal(result.token, validation.privateToken(order.id, config.secret));
+  assert.equal(reservations, 1);
+});
 
 test("checkout only accepts the fictional tenant and supported quantities",()=>{
   const input={id:order.id,tenantId,expectedTotalCents:25000,buyer:order.buyer,items:[{variantId:order.items[0].variantId,quantity:1}]};
@@ -75,9 +186,9 @@ test("webhook signatures are verified, and replay cannot forge a different resou
 });
 
 test("direct integration accepts APP_USR sandbox credentials only when the seller is a test user",async(t)=>{
-  const config={origin:"https://betel.example.com",BETEL_TEST_SECRET:"a".repeat(43),
-    BETEL_MP_TEST_ACCESS_TOKEN:"APP_USR-fake-test-token",BETEL_MP_TEST_SELLER_ID:"100",
-    BETEL_MP_TEST_WEBHOOK_SECRET:"fake-test-webhook-secret"};
+  const config={...testCheckoutConfig,secret:"a".repeat(43),
+    accessToken:"APP_USR-fake-test-token",sellerId:"100",
+    webhookSecret:"fake-test-webhook-secret"};
   const calls=[];
   let testSeller=true;
   let saved={...order};
@@ -114,7 +225,7 @@ test("public checkout rejects another origin before reaching any database",async
     "@/lib/mercado-pago/checkout-validation":validation,
     "@/lib/mercado-pago/checkout":{
       ...checkout,checkoutConfig:()=>({origin:"https://betel.example.com"}),
-      testInstallation:()=>{touched=true;throw new Error("Should not be called");},
+      checkoutInstallation:()=>{touched=true;throw new Error("Should not be called");},
     },
   });
   const response=await route.POST(new NextRequest("https://betel.example.com/api/test-checkout",{
@@ -128,8 +239,8 @@ test("a forged webhook cannot reach the database",async()=>{
   const route=load("../src/app/api/test-checkout/webhook/route.ts",{
     "@/lib/mercado-pago/checkout-validation":validation,
     "@/lib/mercado-pago/checkout":{
-      ...checkout,checkoutConfig:()=>({BETEL_MP_TEST_WEBHOOK_SECRET:"fake-secret"}),
-      testInstallation:()=>{touched=true;},
+      ...checkout,checkoutConfig:()=>({webhookSecret:"fake-secret"}),
+      checkoutInstallation:()=>{touched=true;},
     },
   });
   const response=await route.POST(new NextRequest("https://betel.example.com/api/test-checkout/webhook?data.id="+providerOrder.id,{method:"POST"}));
@@ -151,12 +262,12 @@ test("checkout receives a single reserved row through the real Supabase RPC clie
       return Response.json(order);
     }},
   });
-  const config={origin:"https://betel.example.com",BETEL_TEST_SECRET:"s".repeat(43),db};
+  const config={...testCheckoutConfig,secret:"s".repeat(43),db};
   const route=load("../src/app/api/test-checkout/route.ts",{
     "@/lib/mercado-pago/checkout-validation":validation,
     "@/lib/mercado-pago/checkout":{
-      ...checkout,checkoutConfig:()=>config,testInstallation:async()=>({}),limit:async()=>{},
-      assertTestSeller:async()=>"100",
+      ...checkout,checkoutConfig:()=>config,checkoutInstallation:async()=>({}),limit:async()=>{},
+      assertSeller:async()=>"100",
       createProviderOrder:async(_config,reserved)=>{
         assert.equal(reserved.id,order.id);
         return {...reserved,checkout_url:providerOrder.checkout_url};
@@ -171,7 +282,7 @@ test("checkout receives a single reserved row through the real Supabase RPC clie
   assert.equal(response.status,200);
   const result=await response.json();
   assert.equal(result.id,order.id);
-  assert.equal(result.token,validation.privateToken(order.id,config.BETEL_TEST_SECRET));
+  assert.equal(result.token,validation.privateToken(order.id,config.secret));
   assert.equal(reserveRequests,1);
 });
 
@@ -201,9 +312,13 @@ test("a signed order notice reconciles against Mercado Pago and registers the pr
   const providerDate = "2026-11-28T17:51:17Z";
   let applied;
   const config = {
-    BETEL_MP_TEST_ACCESS_TOKEN: "token-fixture", BETEL_MP_TEST_SELLER_ID: "100", BETEL_MP_TEST_WEBHOOK_SECRET: secret,
+    ...testCheckoutConfig, accessToken: "token-fixture", sellerId: "100", webhookSecret: secret,
     db: {
-      from() { return { select() { return this; }, eq() { return this; }, maybeSingle() { return { data: saved }; } }; },
+      from(table) { return {
+        select() { return this; }, eq() { return this; },
+        single() { assert.equal(table, "checkout_test_installation"); return { data: { mp_connection_disabled: false } }; },
+        maybeSingle() { return { data: saved }; },
+      }; },
       async rpc(name, params) {
         assert.equal(name, "checkout_apply_payment");
         applied = params;
@@ -218,7 +333,7 @@ test("a signed order notice reconciles against Mercado Pago and registers the pr
   });
   const route = load("../src/app/api/test-checkout/webhook/route.ts", {
     "@/lib/mercado-pago/checkout-validation": validation,
-    "@/lib/mercado-pago/checkout": { ...checkout, checkoutConfig: () => config, testInstallation: async () => {}, limit: async () => {} },
+    "@/lib/mercado-pago/checkout": { ...checkout, checkoutConfig: () => config, checkoutInstallation: async () => {}, limit: async () => {} },
   });
   const result = await route.POST(new NextRequest("https://betel.example.com/api/test-checkout/webhook?type=order&data.id=" + providerOrder.id, {
     method: "POST", headers: { "x-request-id": requestId, "x-signature": "ts=" + timestamp + ",v1=" + signature },
@@ -232,13 +347,13 @@ test("shipping requires a recorded sale and a fresh approved result without rely
   let current = paid;
   let lastUpdate;
   let checked = false;
-  const config = { origin: "https://betel.example.com", db: { from() {
+  const config = { ...testCheckoutConfig, db: { from() {
     return { update(values) { lastUpdate = values; return this; }, eq() { return this; }, select() { return this; }, maybeSingle() { return { data: { id: order.id } }; } };
   } } };
-  const route = load("../src/app/api/admin/test-checkout/route.ts", {
+  const routeImports = {
     "@/lib/mercado-pago/checkout-validation": validation,
     "@/lib/mercado-pago/checkout": {
-      ...checkout, checkoutConfig: () => config, testAdmin: async () => {}, testInstallation: async () => {},
+      ...checkout, checkoutConfig: () => config, checkoutAdmin: async () => {}, checkoutInstallation: async () => {},
       getOrder: async () => current,
       reconcile: async (_config, stored, webhook, requirePaid) => {
         assert.equal(webhook, false);
@@ -247,7 +362,8 @@ test("shipping requires a recorded sale and a fresh approved result without rely
         return stored;
       },
     },
-  });
+  };
+  const route = load("../src/app/api/admin/test-checkout/route.ts", routeImports);
   const ship = () => route.POST(new NextRequest(config.origin + "/api/admin/test-checkout", {
     method: "POST", headers: { origin: config.origin, "Content-Type": "application/json" },
     body: JSON.stringify({ action: "fulfillment", id: order.id, fulfillment: "shipped", tracking: "LOCAL-GUIDE" }),
@@ -260,24 +376,39 @@ test("shipping requires a recorded sale and a fresh approved result without rely
   assert.equal((await ship()).status, 200);
   assert.equal(checked, true);
   assert.deepEqual(lastUpdate, { fulfillment: "shipped", tracking: "LOCAL-GUIDE" });
+
+  const api = load("../src/app/api/admin/checkout-avaris/route.ts", routeImports);
+  const changeAvarisShipment = (fields) => api.POST(new NextRequest(config.origin + "/api/admin/checkout-avaris", {
+    method: "POST", headers: { origin: config.origin, "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "fulfillment", id: order.id, fulfillment: "shipped", tracking: "LOCAL-GUIDE", ...fields }),
+  }));
+  checked = false;
+  assert.equal((await changeAvarisShipment({})).status, 400);
+  assert.equal(checked, false);
+  assert.equal((await changeAvarisShipment({ carrier: "Estafeta" })).status, 200);
+  assert.deepEqual(lastUpdate, { fulfillment: "shipped", tracking: "LOCAL-GUIDE", carrier: "Estafeta" });
+  current = { ...paid, carrier: "Estafeta", tracking: "LOCAL-GUIDE", fulfillment: "shipped" };
+  assert.equal((await changeAvarisShipment({ fulfillment: "delivered", tracking: "DIFFERENT" })).status, 200);
+  assert.deepEqual(lastUpdate, { fulfillment: "delivered", tracking: "LOCAL-GUIDE" });
 });
 
 test("administrator connection stores encrypted test credentials and keeps the enrolled seller", async (t) => {
   const candidate = { accessToken: "APP_USR-fictitious-test-credential", webhookSecret: "a".repeat(64) };
   let envelope = null;
+  let disabled = false;
   let sellerId = 100;
   let sellerTags = ["test_user"];
   const config = {
-    BETEL_TEST_CREDENTIAL_KEY: Buffer.alloc(32, 8).toString("base64"),
-    BETEL_MP_TEST_SELLER_ID: "100",
-    BETEL_MP_TEST_ACCESS_TOKEN: "legacy-test-token",
+    ...testCheckoutConfig, credentialKey: Buffer.alloc(32, 8).toString("base64"),
+    sellerId: "100",
+    accessToken: "legacy-test-token",
     db: { from(table) {
       assert.equal(table, "checkout_test_installation");
       return {
         eq() { return this; },
         select() { return this; },
         is() { return this; },
-        single() { return { data: { mp_test_credentials: envelope } }; },
+        single() { return { data: { mp_test_credentials: envelope, mp_connection_disabled: disabled } }; },
         update(values) { this.pending = values.mp_test_credentials; return this; },
         maybeSingle() { envelope = this.pending; return { data: { tenant_id: tenantId } }; },
       };
@@ -289,19 +420,139 @@ test("administrator connection stores encrypted test credentials and keeps the e
     return Response.json({ id: sellerId, site_id: "MLM", tags: sellerTags });
   });
 
-  assert.equal((await checkout.checkoutWithTestConnection(config)).BETEL_MP_TEST_ACCESS_TOKEN, "legacy-test-token");
+  assert.equal((await checkout.checkoutWithConnection(config)).accessToken, "legacy-test-token");
   sellerTags = [];
-  await assert.rejects(checkout.saveTestConnection(config, candidate), { status: 400 });
+  await assert.rejects(checkout.saveConnection(config, candidate), { status: 400 });
   assert.equal(envelope, null);
   sellerTags = ["test_user"];
   sellerId = 200;
-  await assert.rejects(checkout.saveTestConnection(config, candidate), { status: 409 });
+  await assert.rejects(checkout.saveConnection(config, candidate), { status: 409 });
   assert.equal(envelope, null);
   sellerId = 100;
-  assert.equal(await checkout.saveTestConnection(config, candidate), "100");
+  assert.equal(await checkout.saveConnection(config, candidate), "100");
   assert.ok(envelope && !envelope.includes(candidate.accessToken) && !envelope.includes(candidate.webhookSecret));
-  const connection = await checkout.checkoutWithTestConnection(config);
-  assert.equal(connection.BETEL_MP_TEST_ACCESS_TOKEN, candidate.accessToken);
-  assert.equal(connection.BETEL_MP_TEST_WEBHOOK_SECRET, candidate.webhookSecret);
-  await assert.rejects(checkout.checkoutWithTestConnection({ ...config, BETEL_TEST_CREDENTIAL_KEY: Buffer.alloc(32, 9).toString("base64") }));
+  const connection = await checkout.checkoutWithConnection(config);
+  assert.equal(connection.accessToken, candidate.accessToken);
+  assert.equal(connection.webhookSecret, candidate.webhookSecret);
+  await assert.rejects(checkout.checkoutWithConnection({ ...config, credentialKey: Buffer.alloc(32, 9).toString("base64") }));
+  disabled = true;
+  assert.equal((await checkout.checkoutWithConnection(config)).accessToken, undefined);
+});
+
+test("Avaris emails reuse a frozen payload on retry and send the shipping guide only to the buyer", async (t) => {
+  const shipping = load("../src/lib/mercado-pago/shipping.ts");
+  const template = load("../src/lib/mercado-pago/order-email-template.ts", { "./shipping": shipping });
+  const avaris = storefront.checkoutStores.avaris;
+  const config = { ...avaris, origin: "https://avaris.example.com", secret: "a".repeat(43) };
+  const buyer = { ...order.buyer, name: "Mariana <Torres>", email: "mariana@example.com", city: "Mérida", state: "Yucatán" };
+  const actualOrder = { ...order, buyer, status: "paid", sale_id: randomUUID(), carrier: "Estafeta", tracking: "0000000012345678901234" };
+  let variantSize = "M";
+  const job = {
+    id: randomUUID(), order_id: actualOrder.id, event: "purchase_confirmed", occurred_at: "2026-12-04T12:10:00Z",
+    lease_token: randomUUID(), attempts: 1, payload: null,
+  };
+  let statusCode = 503;
+  const requests = [];
+  let gmailSender = null;
+  let smtpError = null;
+  const smtpMessages = [];
+  config.db = {
+    rpc(name) {
+      assert.equal(name, "claim_avaris_checkout_emails");
+      return { data: [job], error: null };
+    },
+    from(table) {
+      assert.equal(table, "checkout_email_jobs");
+      return {
+        update(patch) { this.patch = patch; return this; },
+        eq(column, value) { assert.equal(value, column === "state" ? "pending" : job[column]); return this; },
+        select() { return this; },
+        maybeSingle() { Object.assign(job, this.patch); return { data: { id: job.id } }; },
+      };
+    },
+  };
+  const worker = load("../src/lib/mercado-pago/order-emails.ts", {
+    "./checkout": {
+      privateOrderUrl: checkout.privateOrderUrl,
+      getOrder: async () => actualOrder,
+      publicOrder: async () => ({
+        id: actualOrder.id, buyer, items: actualOrder.items.map((item) => ({
+          ...item, title: "Guayabera <edición>", color: "Blanco", size: variantSize,
+          imageUrl: config.origin + "/products/avaris.jpg",
+        })), subtotalCents: 10000, shippingCents: 15000, totalCents: 25000,
+      }),
+    },
+    "./order-email-template": template,
+    "./storefront": storefront,
+    "./gmail": {
+      readGmailSender: async () => gmailSender,
+      gmailTransport: () => ({ async sendMail(message) {
+        smtpMessages.push(message);
+        if (smtpError) throw smtpError;
+      } }),
+    },
+  });
+  const env = {
+    AVARIS_EMAIL_API_KEY: "synthetic-key", AVARIS_EMAIL_FROM: "pedidos@example.com", AVARIS_EMAIL_REPLY_TO: "ayuda@example.com",
+  };
+  const saved = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
+  t.after(() => {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  Object.assign(process.env, env);
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.equal(url, "https://api.resend.com/emails");
+    requests.push({ key: options.headers["Idempotency-Key"], body: options.body });
+    return Response.json({ id: "mock-resend-id" }, { status: statusCode });
+  });
+
+  assert.equal(await worker.processAvarisEmails(testCheckoutConfig), null);
+  delete process.env.AVARIS_EMAIL_FROM;
+  assert.equal(await worker.processAvarisEmails(config), null);
+  process.env.AVARIS_EMAIL_FROM = env.AVARIS_EMAIL_FROM;
+  assert.deepEqual(await worker.processAvarisEmails(config), { sent: 0, retry: 1, failed: 0 });
+  const first = JSON.parse(requests[0].body);
+  assert.deepEqual(first.to, [buyer.email]);
+  assert.equal(first.reply_to, env.AVARIS_EMAIL_REPLY_TO);
+  assert.match(first.html, /Guayabera &lt;edición&gt;/);
+  assert.match(first.html, /Talla M/);
+  assert.match(first.html, /Mérida.*Yucatán/);
+  assert.match(first.html, /\/products\/avaris.jpg/);
+  assert.ok(first.html.includes(checkout.privateOrderUrl(config, actualOrder.id)));
+  assert.ok(!first.html.includes(buyer.phone));
+
+  variantSize = "XL";
+  Object.assign(job, { lease_token: randomUUID(), attempts: 2 });
+  statusCode = 200;
+  assert.deepEqual(await worker.processAvarisEmails(config), { sent: 1, retry: 0, failed: 0 });
+  assert.deepEqual(requests[1], requests[0]);
+  assert.equal(job.payload, null);
+  assert.equal(job.state, "sent");
+
+  Object.assign(job, { id: randomUUID(), event: "order_shipped", attempts: 1, lease_token: randomUUID() });
+  assert.deepEqual(await worker.processAvarisEmails(config), { sent: 1, retry: 0, failed: 0 });
+  const shipped = JSON.parse(requests[2].body);
+  assert.notEqual(requests[2].key, requests[0].key);
+  assert.match(shipped.subject, /ya fue enviado/);
+  assert.match(shipped.html, /https:\/\/www\.estafeta\.com\/rastrear-envio/);
+  assert.match(shipped.text, /0000000012345678901234/);
+
+  config.credentialKey = "synthetic";
+  gmailSender = { email: "avaris-fixture@gmail.com", appPassword: "a".repeat(16) };
+  Object.assign(job, { id: randomUUID(), event: "purchase_confirmed", attempts: 1, lease_token: randomUUID() });
+  smtpError = Object.assign(new Error("fictitious transient rejection"), { responseCode: 421 });
+  assert.deepEqual(await worker.processAvarisEmails(config), { sent: 0, retry: 1, failed: 0 });
+  assert.equal(job.smtp_started, false);
+  smtpError = null;
+  Object.assign(job, { attempts: 2, lease_token: randomUUID() });
+  assert.deepEqual(await worker.processAvarisEmails(config), { sent: 1, retry: 0, failed: 0 });
+  assert.equal(smtpMessages[0].messageId, smtpMessages[1].messageId);
+  assert.equal(smtpMessages[1].from, "Avaris Moda Atemporal <avaris-fixture@gmail.com>");
+  assert.deepEqual(smtpMessages[1].to, [buyer.email]);
+  Object.assign(job, { lease_token: randomUUID(), smtp_started: true });
+  assert.deepEqual(await worker.processAvarisEmails(config), { sent: 0, retry: 0, failed: 1 });
+  assert.equal(smtpMessages.length, 2);
 });

@@ -54,6 +54,8 @@ self.addEventListener("fetch", (event) => {
   if (url.pathname.startsWith("/api/admin/mercado-pago") ||
       url.pathname.startsWith("/api/test-checkout") ||
       url.pathname.startsWith("/api/admin/test-checkout") ||
+      url.pathname.startsWith("/api/checkout") ||
+      url.pathname.startsWith("/api/admin/checkout") ||
       url.pathname.includes("/pedido/") || event.request.cache === "no-store") return;
 
   event.respondWith(

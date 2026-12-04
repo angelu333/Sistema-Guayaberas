@@ -29,6 +29,9 @@ yarn-debug.log*
 yarn-error.log*
 *.log
 
+# Local scratch and generated test artifacts
+/tmp/
+
 # OS
 .DS_Store
 Thumbs.db

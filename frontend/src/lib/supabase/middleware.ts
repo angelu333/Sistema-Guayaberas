@@ -12,6 +12,10 @@ export async function updateSession(request: NextRequest) {
     pathname.startsWith("/api/quotes/public") ||
     pathname === "/api/test-checkout" ||
     pathname.startsWith("/api/test-checkout/") ||
+    pathname === "/api/checkout" ||
+    pathname.startsWith("/api/checkout/") ||
+    pathname === "/api/checkout-avaris" ||
+    pathname.startsWith("/api/checkout-avaris/") ||
     pathname === "/api/admin/mercado-pago/callback" ||
     pathname.startsWith("/api/push") ||
     pathname.startsWith("/offline.html") ||

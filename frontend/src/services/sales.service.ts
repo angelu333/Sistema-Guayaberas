@@ -1,5 +1,6 @@
 import { createClient } from "@/lib/supabase/client";
 import type { CartItem, PaymentMethod } from "@/types/domain.types";
+import { checkoutTargetForTenant } from "@/lib/mercado-pago/storefront";
 
 const supabase = createClient();
 
@@ -54,6 +55,16 @@ export interface SalePaymentRecord {
   amount: number;
 }
 
+function notifySale(tenantId: string, ticketNumber: string, items: CartItem[], total: number, saleId: string) {
+  const totalItems = items.reduce((sum, item) => sum + item.quantity, 0);
+  const totalFormatted = new Intl.NumberFormat("es-MX", { style: "currency", currency: "MXN" }).format(total);
+  fetch("/api/push/send-sale", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ tenantId, ticketNumber, total: totalFormatted, totalItems, saleId }),
+  }).catch(() => {}); // La notificación no bloquea el registro de la venta.
+}
+
 export const salesService = {
   /**
    * Completa una venta de forma atomica:
@@ -66,8 +77,10 @@ export const salesService = {
   async completeSale(
     params: CompleteSaleParams
   ): Promise<{ success: boolean; saleId?: string; ticketNumber?: string; error?: string }> {
-    if (params.tenantId === "11111111-1111-4111-8111-11111111be7e") {
-      const { data, error } = await supabase.rpc("checkout_complete_test_pos_sale", {
+    const checkoutTarget = checkoutTargetForTenant(params.tenantId);
+    const live = checkoutTarget !== "test";
+    if (checkoutTarget) {
+      const { data, error } = await supabase.rpc(live ? "checkout_complete_live_pos_sale" : "checkout_complete_test_pos_sale", {
         p_seller_id: params.sellerId,
         p_items: params.items.map((item) => ({
           variantId: item.variantId, quantity: item.quantity,
@@ -79,10 +92,17 @@ export const salesService = {
         p_notes: params.notes ?? "",
         p_location_id: params.locationId || null,
       });
-      if (error || !data?.saleId || !data?.ticketNumber) {
-        return { success: false, error: error?.message || "No se pudo completar la venta de prueba." };
+      // Before the live setup is activated, Betel still uses its existing sales flow.
+      if (!live || (data !== null && data !== undefined) || (error && error.code !== "PGRST202")) {
+        if (error || !data?.saleId || !data?.ticketNumber) {
+          return { success: false, error: error?.message || "No se pudo completar la venta." };
+        }
+        if (live) {
+          const total = params.payments.reduce((sum, payment) => sum + payment.amount, 0);
+          notifySale(params.tenantId, data.ticketNumber, params.items, total, data.saleId);
+        }
+        return { success: true, saleId: data.saleId, ticketNumber: data.ticketNumber };
       }
-      return { success: true, saleId: data.saleId, ticketNumber: data.ticketNumber };
     }
     const {
       tenantId,
@@ -210,19 +230,7 @@ export const salesService = {
     }
 
     // 6. Disparar notificación push a los administradores del tenant (fire-and-forget)
-    const totalItems = items.reduce((acc, i) => acc + i.quantity, 0);
-    const totalFormatted = new Intl.NumberFormat("es-MX", { style: "currency", currency: "MXN" }).format(total);
-    fetch("/api/push/send-sale", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        tenantId,
-        ticketNumber,
-        total: totalFormatted,
-        totalItems,
-        saleId,
-      }),
-    }).catch(() => {}); // No bloquear si falla el push
+    notifySale(tenantId, ticketNumber, items, total, saleId);
 
     return { success: true, saleId, ticketNumber };
   },

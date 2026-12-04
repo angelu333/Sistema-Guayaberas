@@ -1,9 +1,10 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
+import { TEST_TENANT_ID, LIVE_TENANT_ID } from "./storefront";
 
-export const TEST_TENANT_ID = "11111111-1111-4111-8111-11111111be7e";
-export const TEST_SLUG = "betel-pruebas";
+export { TEST_TENANT_ID, TEST_SLUG } from "./storefront";
 export const providerOrderId = z.string().regex(/^ORDTST[A-Z0-9]+$/);
+export const liveProviderOrderId = z.string().regex(/^ORD(?!TST)[A-Z0-9]{1,77}$/);
 const text = (max: number) => z.string().trim().min(1).max(max);
 export const buyerSchema = z.object({
   name: text(120),
@@ -18,7 +19,7 @@ export const buyerSchema = z.object({
   interior: z.string().trim().max(20).default(""),
   references: z.string().trim().max(250).default(""),
 }).strict();
-export const purchaseSchema = z.object({
+const purchase = z.object({
   id: z.uuid(),
   tenantId: z.literal(TEST_TENANT_ID),
   expectedTotalCents: z.int().min(1).max(11000000),
@@ -27,6 +28,11 @@ export const purchaseSchema = z.object({
     variantId: z.uuid(), quantity: z.int().min(1).max(20),
   }).strict()).min(1).max(30),
 }).strict();
+export const purchaseSchema = purchase;
+export function purchaseSchemaForTenant(tenantId: string) {
+  return purchase.extend({ tenantId: z.literal(tenantId) });
+}
+export const livePurchaseSchema = purchaseSchemaForTenant(LIVE_TENANT_ID);
 
 export type Buyer = z.infer<typeof buyerSchema>;
 export type CheckoutItem = { variantId: string; title: string; unitCents: number; quantity: number };
@@ -34,7 +40,7 @@ export type CheckoutOrder = {
   id: string; tenant_id: string; location_id: string; buyer: Buyer;
   items: CheckoutItem[]; subtotal_cents: number; shipping_cents: number; total_cents: number;
   provider_id: string | null; checkout_url: string | null; status: string; sale_id: string | null;
-  fulfillment: string; tracking: string; created_at: string; webhook_verified: boolean;
+  fulfillment: string; tracking: string; carrier?: string | null; created_at: string; webhook_verified: boolean;
 };
 
 export function privateToken(id: string, secret: string) {
@@ -46,9 +52,9 @@ export function validToken(id: string, token: string, secret: string) {
     timingSafeEqual(Buffer.from(token), Buffer.from(expected));
 }
 
-export function validateProviderOrder(value: unknown, order: CheckoutOrder, sellerId: string) {
+export function validateProviderOrder(value: unknown, order: CheckoutOrder, sellerId: string, live = false) {
   const parsed = z.object({
-    id: providerOrderId,
+    id: live ? liveProviderOrderId : providerOrderId,
     external_reference: z.string(),
     user_id: z.union([z.string(), z.number()]).transform(String),
     currency: z.literal("MXN"),

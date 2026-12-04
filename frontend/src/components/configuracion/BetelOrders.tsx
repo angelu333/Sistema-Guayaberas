@@ -4,6 +4,8 @@ import { useEffect, useState } from "react";
 import { ClipboardList, PackageCheck, RefreshCw, Truck } from "lucide-react";
 
 import { Button } from "@/components/ui";
+import { carrierTrackingUrl, shippingCarriers } from "@/lib/mercado-pago/shipping";
+import { checkoutStores, type CheckoutTarget } from "@/lib/mercado-pago/storefront";
 
 const columns = [
   { key: "preparing", label: "Por preparar", icon: ClipboardList },
@@ -16,21 +18,57 @@ const paymentLabels: Record<string, string> = {
 };
 type Order = {
   id: string; status: string; total_cents: number; created_at: string; tracking: string | null; fulfillment: string;
+  carrier?: string | null;
   webhook_verified: boolean; buyer: Record<string, string>; items: { title: string; quantity: number }[];
 };
 type Action =
   | { action: "reconcile" | "cancel"; id: string }
-  | { action: "fulfillment"; id: string; tracking: string; fulfillment: "shipped" | "delivered" };
+  | { action: "fulfillment"; id: string; tracking: string; fulfillment: "shipped" | "delivered"; carrier?: string };
 const money = (cents: number) => (cents / 100).toLocaleString("es-MX", { style: "currency", currency: "MXN" });
 
-async function fetchOrders(signal?: AbortSignal): Promise<Order[]> {
-  const res = await fetch("/api/admin/test-checkout?view=orders", { cache: "no-store", signal });
+async function fetchOrders(endpoint: string, signal?: AbortSignal): Promise<Order[]> {
+  const res = await fetch(endpoint + "?view=orders", { cache: "no-store", signal });
   if (!res.ok) throw new Error("No se pudo consultar el tablero. Verifica tu sesión e inténtalo de nuevo.");
   const data = await res.json();
   return data.orders;
 }
 
-export function BetelTestOrders() {
+const shippingInput = "mt-1 min-h-10 w-full rounded-md border border-[#cdd4cb] px-3 focus:ring-2 focus:ring-[#486253]/30";
+
+function ShipmentForm({ withCarrier, busy, onShip }: {
+  withCarrier: boolean;
+  busy: boolean;
+  onShip: (tracking: string, carrier?: string) => void;
+}) {
+  const [carrier, setCarrier] = useState("");
+  return <form className="space-y-2" onSubmit={(event) => {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    const tracking = String(fields.get("tracking") ?? "").trim();
+    const carrierName = carrier === "other" ? String(fields.get("carrierName") ?? "").trim() : carrier;
+    if (tracking && (!withCarrier || carrierName)) onShip(tracking, withCarrier ? carrierName : undefined);
+  }}>
+    {withCarrier && <>
+      <label className="block text-sm font-medium">Paquetería
+        <select className={shippingInput} required value={carrier} onChange={(event) => setCarrier(event.target.value)}>
+          <option value="">Selecciona la paquetería</option>
+          {shippingCarriers.map(({ name }) => <option key={name} value={name}>{name}</option>)}
+          <option value="other">Otra paquetería</option>
+        </select>
+      </label>
+      {carrier === "other" && <label className="block text-sm font-medium">Nombre de la paquetería
+        <input className={shippingInput} name="carrierName" required maxLength={80} />
+      </label>}
+    </>}
+    <label className="block text-sm font-medium">Número de guía
+      <input className={shippingInput} name="tracking" required maxLength={120} />
+    </label>
+    <Button type="submit" size="sm" fullWidth disabled={busy}>Marcar como enviado</Button>
+  </form>;
+}
+
+export function BetelOrders({ target = "test" }: { target?: CheckoutTarget }) {
+  const endpoint = checkoutStores[target].adminApi;
   const [orders, setOrders] = useState<Order[]>([]);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -40,23 +78,23 @@ export function BetelTestOrders() {
 
   useEffect(() => {
     const ctrl = new AbortController();
-    fetchOrders(ctrl.signal)
+    fetchOrders(endpoint, ctrl.signal)
       .then((data) => { if (!ctrl.signal.aborted) { setOrders(data); setReady(true); } })
       .catch((cause) => { if (!ctrl.signal.aborted) setError(cause.message); });
     return () => ctrl.abort();
-  }, []);
+  }, [endpoint]);
 
   async function update(body?: Action) {
     setBusy(true); setError(""); setNotice("");
     try {
       if (body) {
-        const response = await fetch("/api/admin/test-checkout", {
+        const response = await fetch(endpoint, {
           method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
         });
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || "No se pudo actualizar el pedido.");
       }
-      setOrders(await fetchOrders());
+      setOrders(await fetchOrders(endpoint));
       setReady(true);
       setNotice(body?.action === "fulfillment" ? "Estado del envío actualizado." : "Pedidos actualizados.");
     } catch (cause) {
@@ -67,6 +105,7 @@ export function BetelTestOrders() {
   function orderCard(order: Order) {
     const { buyer } = order;
     const payment = paymentLabels[order.status] ?? "En revisión";
+    const trackingUrl = carrierTrackingUrl(order.carrier);
     return <article key={order.id} className="space-y-3 rounded-lg border border-[#dedfd6] bg-white p-4">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
@@ -89,23 +128,18 @@ export function BetelTestOrders() {
           {buyer.references && <p className="mt-1">Referencias: {buyer.references}</p>}
         </address>
       </details>
-      {order.tracking && <p className="break-all text-sm text-[#535e55]">Guía <span className="font-mono">{order.tracking}</span></p>}
-      {order.status === "paid" && order.fulfillment === "preparing" && <form className="space-y-2" onSubmit={(event) => {
-        event.preventDefault();
-        const tracking = String(new FormData(event.currentTarget).get("tracking") ?? "").trim();
-        if (tracking) void update({ action: "fulfillment", id: order.id, tracking, fulfillment: "shipped" });
-      }}>
-        <label className="block text-sm font-medium">Número de guía
-          <input name="tracking" required maxLength={120} className="mt-1 min-h-10 w-full rounded-md border border-[#cdd4cb] px-3 focus:ring-2 focus:ring-[#486253]/30" />
-        </label>
-        <Button type="submit" size="sm" fullWidth disabled={busy}>Marcar como enviado</Button>
-      </form>}
+      {order.tracking && <div className="space-y-1 text-sm text-[#535e55]">
+        <p className="break-words">{order.carrier && <>{order.carrier} · </>}Guía <span className="break-all font-mono">{order.tracking}</span></p>
+        {trackingUrl && <a className="underline underline-offset-4" href={trackingUrl} target="_blank" rel="noreferrer">Rastrear envío</a>}
+      </div>}
+      {order.status === "paid" && order.fulfillment === "preparing" && <ShipmentForm withCarrier={target === "avaris"} busy={busy}
+        onShip={(tracking, carrier) => void update({ action: "fulfillment", id: order.id, tracking, carrier, fulfillment: "shipped" })} />}
       {order.status === "paid" && order.fulfillment === "shipped" && order.tracking &&
         <Button size="sm" fullWidth disabled={busy} onClick={() => void update({ action: "fulfillment", id: order.id, tracking: order.tracking ?? "", fulfillment: "delivered" })}>Marcar como entregado</Button>}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
         <button type="button" disabled={busy} className="font-medium text-[#405849] underline underline-offset-4 disabled:opacity-50" onClick={() => void update({ action: "reconcile", id: order.id })}>Consultar pago</button>
         {order.status === "pending" && <button type="button" disabled={busy} className="text-[#843d32] underline underline-offset-4 disabled:opacity-50" onClick={() => {
-          if (window.confirm("¿Cancelar este intento de pago de prueba?")) void update({ action: "cancel", id: order.id });
+          if (window.confirm("¿Cancelar este intento de pago?")) void update({ action: "cancel", id: order.id });
         }}>Cancelar intento</button>}
       </div>
     </article>;

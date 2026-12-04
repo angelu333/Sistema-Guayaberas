@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdirSync } from "node:fs";
-import { resolve } from "node:path";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const dependencyRoot = process.argv[2];
@@ -162,8 +163,8 @@ if (visible) {
   console.log("Vista abierta: envío, confirmación, pedidos y Mercado Pago.");
   await new Promise((resolve) => browser.once("disconnected", resolve));
 } else {
-  const output = resolve("../tmp/checkout-qa");
-  mkdirSync(output, { recursive: true });
+  const output = mkdtempSync(join(tmpdir(), "guayabera-checkout-qa-"));
+  console.log("Capturas de prueba: " + output);
   try {
     for (const [name, viewport] of [["desktop", { width: 1440, height: 950 }], ["mobile", { width: 390, height: 844 }]]) {
       const { page, context, checks } = await newPreview(viewport);

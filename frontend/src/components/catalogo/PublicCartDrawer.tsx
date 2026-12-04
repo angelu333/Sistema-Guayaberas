@@ -289,7 +289,7 @@ export function PublicCartDrawer({
 
             {/* Footer con Total y Enviar WhatsApp */}
             <div className="p-4 border-t space-y-3 bg-white" style={{ borderColor: "#E4DDD1" }}>
-              <PublicCheckout items={items} tenantId={tenantId} />
+              <PublicCheckout key={tenantId} items={items} tenantId={tenantId} />
               <div className="flex items-center justify-between text-sm">
                 <span className="font-bold text-[#26302B]">Total Estimado ({totalPieces} pzas):</span>
                 <span className="font-extrabold text-lg text-[#C49A5A]">

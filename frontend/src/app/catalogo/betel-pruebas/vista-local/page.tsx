@@ -1,8 +1,8 @@
 import Link from "next/link";
 import { headers } from "next/headers";
 import { notFound } from "next/navigation";
-import { BetelTestOrders } from "@/components/configuracion/BetelTestOrders";
-import { BetelTestPayments } from "@/components/configuracion/BetelTestPayments";
+import { BetelOrders } from "@/components/configuracion/BetelOrders";
+import { BetelPayments } from "@/components/configuracion/BetelPayments";
 
 export default async function LocalPreview({ searchParams }: { searchParams: Promise<{ pantalla?: string }> }) {
   if (process.env.NODE_ENV !== "development" || process.env.BETEL_LOCAL_PREVIEW !== "1") notFound();
@@ -20,7 +20,7 @@ export default async function LocalPreview({ searchParams }: { searchParams: Pro
           <Link href="?pantalla=pagos">Mercado Pago</Link>
         </nav>
       </header>
-      {pantalla === "pagos" ? <BetelTestPayments /> : <BetelTestOrders />}
+      {pantalla === "pagos" ? <BetelPayments /> : <BetelOrders />}
     </div>
   </main>;
 }
