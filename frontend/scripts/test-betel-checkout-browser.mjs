@@ -30,7 +30,7 @@ const bundle={
   filterOptions:{modelos:[],colores:[],tallas:[{id:"m",name:"M"}],mangas:[]},
   catalog:[{
     id:variantId,tenantId,productId,colorId:"blanco",sizeId:"m",sleeveTypeId:"corta",
-    sku:"PRUEBA-M",salePrice:100,totalStock:10,isActive:true,
+    sku:"PRUEBA-M",salePrice:100,totalStock:avaris ? 2 : 10,isActive:true,
     product:{id:productId,name:"Guayabera ficticia",description:"Producto ficticio",images:[],imageUrl:null},
     color:{id:"blanco",name:"Blanco",hexCode:"#FFFFFF"},
     size:{id:"m",name:"M"},sleeveType:{id:"corta",name:"Manga Corta"},
@@ -41,6 +41,7 @@ try{
     const context=await browser.newContext({viewport,serviceWorkers:"block"});
     const page=await context.newPage();
     const errors=[];const attempts=[];
+    let directPurchase=false;
     page.on("pageerror",(error)=>errors.push(error.message));
     await page.route("**/*",async(route)=>{
       const url=new URL(route.request().url());
@@ -59,6 +60,7 @@ try{
           json:{enabled:true,connected:true,shippingCents:15000,...(live ? {} : {postalCodes:["97000"]})},
         });
         attempts.push(route.request().postDataJSON());
+        if(directPurchase) return route.fulfill({status:409,json:{error:"Existencia insuficiente en la prueba."}});
         return route.fulfill({status:503,json:{error:"Respuesta incierta de prueba. Reintenta el mismo pedido."}});
       }
       if(url.pathname.startsWith(endpoint+"/order/")) return route.fulfill({json:{
@@ -69,7 +71,7 @@ try{
       if(url.pathname.startsWith("/api/"))return route.fulfill({status:404,json:{}});
       return route.continue();
     });
-    await page.goto(origin+catalogPath+(live ? "#compra-piloto="+pilotKey : ""));
+    await page.goto(origin+catalogPath+(live ? "#compra-piloto="+pilotKey : ""),{waitUntil:"domcontentloaded",timeout:60000});
     if(live && name==="desktop"){
       await page.getByText("Guayabera ficticia",{exact:true}).waitFor();
       const sizeFilter=page.locator("select").filter({has:page.locator('option[value="M"]')});
@@ -79,6 +81,35 @@ try{
     await page.getByText("Guayabera ficticia",{exact:true}).click();
     await page.getByRole("button",{name:"Agregar al Pedido",exact:true}).click();
     await page.getByTitle("Cerrar ventana").waitFor({state:"hidden"});
+    if(avaris){
+      await page.getByText("Guayabera ficticia",{exact:true}).click();
+      await page.getByRole("button",{name:"Aumentar cantidad"}).click();
+      const buyNow=page.getByRole("button",{name:"Comprar ahora",exact:true});
+      await buyNow.waitFor();
+      await page.getByRole("button",{name:"Aumentar cantidad"}).click();
+      assert.equal(await buyNow.isDisabled(),true);
+      await page.getByRole("button",{name:"Reducir cantidad"}).click();
+      await buyNow.click();
+      const direct=page.getByRole("dialog",{name:"Datos de envío"});
+      await direct.getByText("Cant. 2",{exact:false}).waitFor();
+      await direct.getByRole("button",{name:"Volver al producto"}).click();
+      await buyNow.click();
+      await direct.getByText("Cant. 2",{exact:false}).waitFor();
+      const address={name:"Comprador Ficticio",email:"prueba@example.com",phone:"9991234567",
+        postalCode:"97000",city:"Mérida",neighborhood:"Centro",street:"Calle 60",exterior:"100"};
+      for(const [field,value] of Object.entries(address)) await direct.locator('input[name="'+field+'"]').fill(value);
+      await direct.locator('select[name="state"]').selectOption("Yucatán");
+      directPurchase=true;
+      await direct.getByRole("button",{name:"Continuar a Mercado Pago"}).click();
+      await direct.getByText("Existencia insuficiente en la prueba.",{exact:true}).waitFor();
+      assert.deepEqual(attempts.splice(0).map(({items,expectedTotalCents})=>({items,expectedTotalCents})),[
+        {items:[{variantId,quantity:2}],expectedTotalCents:35000},
+      ]);
+      directPurchase=false;
+      await direct.getByRole("button",{name:"Volver al producto"}).click();
+      await page.getByTitle("Cerrar ventana").click();
+      assert.equal(await page.getByRole("button",{name:/Mi Pedido \(1 prenda\)/}).isVisible(),true);
+    }
     await page.getByRole("button",{name:/Mi Pedido \(/}).click();
     await page.getByRole("button",{name:live ? "Comprar con tarjeta" : "Comprar con tarjeta · Prueba",exact:true}).click();
     const dialog=page.getByRole("dialog",{name:"Datos de envío"});

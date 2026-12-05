@@ -1,6 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
-import { TEST_TENANT_ID, LIVE_TENANT_ID } from "./storefront";
+import { TEST_TENANT_ID, LIVE_TENANT_ID, MAX_CHECKOUT_ITEM_QUANTITY } from "./storefront";
 
 export { TEST_TENANT_ID, TEST_SLUG } from "./storefront";
 export const providerOrderId = z.string().regex(/^ORDTST[A-Z0-9]+$/);
@@ -25,7 +25,7 @@ const purchase = z.object({
   expectedTotalCents: z.int().min(1).max(11000000),
   buyer: buyerSchema,
   items: z.array(z.object({
-    variantId: z.uuid(), quantity: z.int().min(1).max(20),
+    variantId: z.uuid(), quantity: z.int().min(1).max(MAX_CHECKOUT_ITEM_QUANTITY),
   }).strict()).min(1).max(30),
 }).strict();
 export const purchaseSchema = purchase;

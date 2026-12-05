@@ -21,11 +21,14 @@ import type { PublicProductView } from "@/services/public-catalog.service";
 import type { PublicCartItem } from "@/components/catalogo/PublicCartDrawer";
 import { formatWhatsAppPhone } from "@/lib/utils/formatters";
 import { ImageZoomModal } from "@/components/catalogo/ImageZoomModal";
+import { PublicCheckout } from "@/components/catalogo/PublicCheckout";
+import { AVARIS_TENANT_ID, MAX_CHECKOUT_ITEM_QUANTITY } from "@/lib/mercado-pago/storefront";
 
 interface ProductDetailModalProps {
   isOpen: boolean;
   onClose: () => void;
   product: PublicProductView | null;
+  tenantId?: string;
   tenantName?: string;
   tenantWhatsapp?: string | null;
   onAddToCart?: (item: PublicCartItem) => void;
@@ -35,6 +38,7 @@ export function ProductDetailModal({
   isOpen,
   onClose,
   product,
+  tenantId,
   tenantName = "Guayaberas Ábito & Montejo",
   tenantWhatsapp,
   onAddToCart,
@@ -193,10 +197,8 @@ export function ProductDetailModal({
     setActiveImageIndex((prev) => (prev === images.length - 1 ? 0 : prev + 1));
   };
 
-  const handleAddToCartClick = () => {
-    if (!onAddToCart || !matchingVariant || isOutOfStock) return;
-
-    onAddToCart({
+  const selectedItem: PublicCartItem | null = matchingVariant
+    ? {
       cartItemId: `${product.productId}-${currentColor}-${currentSleeve}-${currentSize}`,
       productId: product.productId,
       variantId: matchingVariant.variantId,
@@ -206,8 +208,12 @@ export function ProductDetailModal({
       unitPrice: finalPrice,
       quantity,
       imageUrl: images[0] || product.imageUrl || null,
-    });
+    }
+    : null;
 
+  const handleAddToCartClick = () => {
+    if (!onAddToCart || !selectedItem || isOutOfStock || addedSuccess) return;
+    onAddToCart(selectedItem);
     setAddedSuccess(true);
     setTimeout(() => {
       setAddedSuccess(false);
@@ -546,7 +552,6 @@ export function ProductDetailModal({
             </div>
           </div>
 
-          {/* Footer del modal: Cantidad + Doble Botón (Agregar al Pedido vs Comprar WhatsApp) */}
           <div
             className="p-3 sm:p-5 border-t space-y-2.5 sm:space-y-3 bg-white shrink-0 shadow-lg"
             style={{ borderColor: "#EDE7DA" }}
@@ -560,6 +565,7 @@ export function ProductDetailModal({
               >
                 <button
                   type="button"
+                  aria-label="Reducir cantidad"
                   onClick={() => setQuantity((q) => Math.max(1, q - 1))}
                   className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-white font-bold flex items-center justify-center shadow-xs cursor-pointer"
                   style={{ color: "#26302B" }}
@@ -571,6 +577,7 @@ export function ProductDetailModal({
                 </span>
                 <button
                   type="button"
+                  aria-label="Aumentar cantidad"
                   onClick={() => setQuantity((q) => Math.min(isOutOfStock ? 1 : 99, q + 1))}
                   className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg text-white font-bold flex items-center justify-center shadow-xs cursor-pointer"
                   style={{ backgroundColor: "#556B5D" }}
@@ -581,10 +588,21 @@ export function ProductDetailModal({
             </div>
 
             {/* Botones de Acción */}
+            {tenantId === AVARIS_TENANT_ID && (
+              <PublicCheckout
+                tenantId={tenantId}
+                items={selectedItem && !isOutOfStock && !addedSuccess ? [selectedItem] : []}
+                direct
+                blockedReason={selectedItem && !isOutOfStock && !addedSuccess
+                  ? quantity > currentStock ? "Reduce la cantidad a las piezas disponibles."
+                    : quantity > MAX_CHECKOUT_ITEM_QUANTITY ? `Puedes comprar hasta ${MAX_CHECKOUT_ITEM_QUANTITY} piezas de esta variante en un pedido.` : undefined
+                  : undefined}
+              />
+            )}
             <div className="flex flex-col sm:flex-row gap-2">
               <button
                 onClick={handleAddToCartClick}
-                disabled={isOutOfStock || !matchingVariant}
+                disabled={isOutOfStock || !matchingVariant || addedSuccess}
                 className="flex-1 flex items-center justify-center gap-2 py-2.5 sm:py-3 px-4 rounded-xl text-xs font-bold text-white transition-all shadow-md active:scale-98 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 style={{ backgroundColor: addedSuccess ? "#3F7D58" : "#26302B" }}
               >

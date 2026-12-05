@@ -798,6 +798,7 @@ function PublicCatalogContent({ slug }: { slug: string }) {
         isOpen={!!selectedProductForModal}
         onClose={() => setSelectedProductForModal(null)}
         product={selectedProductForModal}
+        tenantId={tenantInfo?.id}
         tenantName={tenantInfo?.name}
         tenantWhatsapp={tenantInfo?.whatsapp || tenantInfo?.phone}
         onAddToCart={handleAddToCart}

@@ -70,7 +70,9 @@ export function LastOrderLink({ tenantId }: { tenantId?: string }) {
   </Link>;
 }
 
-export function PublicCheckout({ items, tenantId }: { items: PublicCartItem[]; tenantId?: string }) {
+export function PublicCheckout({ items, tenantId, direct, blockedReason }: {
+  items: PublicCartItem[]; tenantId?: string; direct?: boolean; blockedReason?: string;
+}) {
   const target = checkoutTargetForTenant(tenantId);
   const store = target ? checkoutStores[target] : null;
   const live = target !== "test";
@@ -162,15 +164,17 @@ export function PublicCheckout({ items, tenantId }: { items: PublicCartItem[]; t
     } finally { setBusy(false); }
   }
 
-  if (!available) return null;
+  if (!available || (direct && !available.connected)) return null;
   const subtotal = items.reduce((sum, item) => sum + Math.round(item.unitPrice * 100) * item.quantity, 0);
   const covered = /^\d{5}$/.test(postalCode) && (live || available.postalCodes?.includes(postalCode));
   function close() { setOpen(false); setPostalCode(""); setPostalSuggestion(null); setError(""); }
   return (
     <div className="space-y-3">
-      <Button fullWidth type="button" onClick={() => setOpen(true)} disabled={!available.connected}>
-        {live ? "Comprar con tarjeta" : "Comprar con tarjeta · Prueba"}
+      <Button fullWidth type="button" onClick={() => setOpen(true)}
+        disabled={!available.connected || (direct && (!items.length || !!blockedReason))}>
+        {direct ? "Comprar ahora" : live ? "Comprar con tarjeta" : "Comprar con tarjeta · Prueba"}
       </Button>
+      {direct && blockedReason && <p className="text-xs text-[#535e55]" role="status">{blockedReason}</p>}
       {!available.connected && <p className="text-xs text-[#6B7A71]">{live ? "El pago con tarjeta no está disponible en este momento." : "Mercado Pago de prueba pendiente de conectar."}</p>}
       {open && createPortal(
         <dialog ref={dialog} aria-labelledby="checkout-title"
@@ -180,7 +184,7 @@ export function PublicCheckout({ items, tenantId }: { items: PublicCartItem[]; t
           }}
           className="fixed inset-0 m-0 h-full max-h-none w-full max-w-none overflow-y-auto bg-[#f6f5f0] text-[#26362e]">
           <div className="border-b border-[#dedfd6] bg-white"><div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-5 py-4 sm:px-9">
-            <button type="button" disabled={locked || busy} onClick={close} className="inline-flex items-center gap-2 text-sm font-medium disabled:opacity-50"><ArrowLeft size={16} /> Volver al carrito</button>
+            <button type="button" disabled={locked || busy} onClick={close} className="inline-flex items-center gap-2 text-sm font-medium disabled:opacity-50"><ArrowLeft size={16} /> {direct ? "Volver al producto" : "Volver al carrito"}</button>
             <span className="text-sm text-[#535e55]">{live ? "Compra en línea" : "Compra de prueba"}</span>
           </div></div>
           <form ref={formRef} onSubmit={pay} className="mx-auto max-w-6xl px-5 py-8 sm:px-9 sm:py-12">
