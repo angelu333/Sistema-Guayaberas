@@ -1,88 +1,65 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { X, Package, ArrowUpRight, ArrowDownLeft, RefreshCw, AlertCircle } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { inventoryService, type StockItemView } from "@/services/inventory.service";
 import type { Location } from "@/types/domain.types";
-import { useTenantStore } from "@/stores/tenant.store";
 
 interface InventoryAdjustmentModalProps {
-  isOpen: boolean;
+  tenantId: string;
+  userId?: string;
   onClose: () => void;
-  onSuccess: () => void;
+  onSuccess: () => Promise<void>;
   preselectedVariantId?: string;
+  preselectedLocationId?: string;
+  requiresAssignedLocation?: boolean;
 }
 
 export function InventoryAdjustmentModal({
-  isOpen,
+  tenantId,
+  userId,
   onClose,
   onSuccess,
   preselectedVariantId,
+  preselectedLocationId,
+  requiresAssignedLocation = false,
 }: InventoryAdjustmentModalProps) {
-  const { tenant } = useTenantStore();
   const [locations, setLocations] = useState<Location[]>([]);
   const [stockItems, setStockItems] = useState<StockItemView[]>([]);
   const [selectedVariantId, setSelectedVariantId] = useState<string>(preselectedVariantId || "");
-  const [selectedLocationId, setSelectedLocationId] = useState<string>("");
+  const [locationChoice, setLocationChoice] = useState("");
   const [movementType, setMovementType] = useState<"ENTRADA" | "AJUSTE" | "SALIDA">("ENTRADA");
-  const [quantity, setQuantity] = useState<number>(1);
+  const [quantityInput, setQuantityInput] = useState("1");
   const [reason, setReason] = useState<string>("");
   const [searchFilter, setSearchFilter] = useState<string>("");
 
-  const [loading, setLoading] = useState<boolean>(false);
+  const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const submission = useRef(false);
+  const [stock, setStock] = useState<{ variantId: string; locationId: string; quantity: number | null } | null>(null);
 
   useEffect(() => {
-    if (isOpen && tenant?.id) {
-      loadInitialData();
-    }
-  }, [isOpen, tenant?.id]);
-
-  useEffect(() => {
-    if (preselectedVariantId) {
-      setSelectedVariantId(preselectedVariantId);
-    }
-  }, [preselectedVariantId]);
-
-  useEffect(() => {
-    if (filteredItems.length > 0) {
-      const exists = filteredItems.some((it) => it.variantId === selectedVariantId);
-      if (!exists) {
-        setSelectedVariantId(filteredItems[0].variantId);
-      }
-    } else {
-      setSelectedVariantId("");
-    }
-  }, [searchFilter, stockItems]);
-
-  const loadInitialData = async () => {
-    if (!tenant?.id) return;
-    setLoading(true);
-    setErrorMsg(null);
-    try {
-      const [locs, items] = await Promise.all([
-        inventoryService.getLocations(tenant.id),
-        inventoryService.getAllVariantsForAdjustment(tenant.id),
-      ]);
+    let active = true;
+    Promise.all([
+      inventoryService.getLocations(tenantId),
+      inventoryService.getAllVariantsForAdjustment(tenantId, preselectedVariantId),
+    ]).then(([locs, items]) => {
+      if (!active) return;
       setLocations(locs);
       setStockItems(items);
-
-      if (locs.length > 0 && !selectedLocationId) {
-        setSelectedLocationId(locs[0].id);
+      if (locs.length === 0 || items.length === 0 || (preselectedLocationId && !locs.some((location) => location.id === preselectedLocationId))) {
+        setErrorMsg("La variante o la sucursal ya no está disponible. Actualiza el inventario e intenta de nuevo.");
       }
-      if (items.length > 0 && !selectedVariantId) {
-        setSelectedVariantId(items[0].variantId);
-      }
-    } catch (err) {
-      console.error("Error al cargar datos de inventario:", err);
-      setErrorMsg("No se pudieron cargar los productos o ubicaciones.");
-    } finally {
-      setLoading(false);
-    }
-  };
+    }).catch(() => {
+      if (active) setErrorMsg("No se pudieron cargar los productos o sucursales.");
+    }).finally(() => {
+      if (active) setLoading(false);
+    });
+    return () => { active = false; };
+  }, [tenantId, preselectedVariantId, preselectedLocationId]);
 
   const filteredItems = stockItems.filter(
     (item) =>
@@ -92,46 +69,55 @@ export function InventoryAdjustmentModal({
       (item.sizeName && item.sizeName.toLowerCase().includes(searchFilter.toLowerCase()))
   );
 
-  const selectedItem = stockItems.find((item) => item.variantId === selectedVariantId);
+  const selectedItem = filteredItems.find((item) => item.variantId === selectedVariantId) || filteredItems[0];
+  const variantId = selectedItem?.variantId;
+  const selectedLocationId = preselectedLocationId || locationChoice || (locations.length === 1 ? locations[0].id : "");
+  const locationId = locations.find((location) => location.id === selectedLocationId)?.id;
+  const missingAssignedLocation = requiresAssignedLocation && !preselectedLocationId;
+  const currentStock = stock && stock.variantId === variantId && stock.locationId === locationId ? stock.quantity : undefined;
+  const quantity = quantityInput === "" ? NaN : Number(quantityInput);
+  const validQuantity = Number.isInteger(quantity) && quantity <= 2147483647 && quantity >= (movementType === "AJUSTE" ? 0 : 1);
+
+  useEffect(() => {
+    if (!variantId || !locationId || missingAssignedLocation) return;
+    let active = true;
+    inventoryService.getVariantQuantity(tenantId, variantId, locationId)
+      .then((quantity) => { if (active) setStock({ variantId, locationId, quantity }); })
+      .catch(() => { if (active) setStock({ variantId, locationId, quantity: null }); });
+    return () => { active = false; };
+  }, [tenantId, variantId, locationId, missingAssignedLocation]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!tenant?.id || !selectedVariantId || !selectedLocationId) {
-      setErrorMsg("Selecciona un producto y una ubicación válida.");
-      return;
-    }
-    if (quantity <= 0 && movementType !== "AJUSTE") {
-      setErrorMsg("La cantidad debe ser mayor a 0.");
-      return;
-    }
+    if (submission.current || !variantId || !locationId || !validQuantity || missingAssignedLocation) return;
 
+    submission.current = true;
     setSubmitting(true);
     setErrorMsg(null);
-
-    const res = await inventoryService.registerMovement({
-      tenantId: tenant.id,
-      variantId: selectedVariantId,
-      locationId: selectedLocationId,
-      type: movementType,
-      quantity: Number(quantity),
-      reason: reason.trim() || undefined,
-    });
-
-    setSubmitting(false);
-
-    if (res.success) {
-      onSuccess();
+    try {
+      const result = await inventoryService.registerMovement({
+        tenantId, variantId, locationId, userId,
+        type: movementType,
+        quantity,
+        reason: reason.trim() || undefined,
+      });
+      if (!result.success) {
+        setErrorMsg(result.error || "Ocurrió un error al registrar el movimiento.");
+        return;
+      }
+      await onSuccess();
       onClose();
-    } else {
-      setErrorMsg(res.error || "Ocurrió un error al registrar el movimiento.");
+    } catch {
+      setErrorMsg("No se pudo confirmar el registro. Revisa el historial antes de volver a intentarlo.");
+    } finally {
+      submission.current = false;
+      setSubmitting(false);
     }
   };
 
-  if (!isOpen) return null;
-
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4 animate-fade-in">
-      <div className="w-full max-w-lg bg-white rounded-xl shadow-2xl border border-[#DDD9D0] overflow-hidden">
+      <div role="dialog" aria-modal="true" aria-labelledby="stock-movement-title" className="w-full max-w-lg max-h-full overflow-y-auto bg-white rounded-xl shadow-2xl border border-[#DDD9D0]">
         {/* Modal Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-[#DDD9D0] bg-[#F8F6F1]">
           <div className="flex items-center gap-2.5">
@@ -139,16 +125,18 @@ export function InventoryAdjustmentModal({
               <Package className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-base font-semibold text-[#26302B]">
+              <h2 id="stock-movement-title" className="text-base font-semibold text-[#26302B]">
                 Movimiento de Inventario
               </h2>
               <p className="text-xs text-[#6B7A71]">
-                Registra entradas, mermas o ajustes manuales de stock
+                Registra entradas, mermas o ajustes de existencias
               </p>
             </div>
           </div>
           <button
             onClick={onClose}
+            disabled={submitting}
+            aria-label="Cerrar movimiento de inventario"
             className="p-1.5 text-[#6B7A71] hover:text-[#26302B] hover:bg-[#E7E3DA] rounded-lg transition-colors"
           >
             <X className="w-5 h-5" />
@@ -157,10 +145,10 @@ export function InventoryAdjustmentModal({
 
         {/* Modal Form */}
         <form onSubmit={handleSubmit} className="p-6 space-y-4">
-          {errorMsg && (
-            <div className="flex items-center gap-2 p-3 text-xs text-[#B85450] bg-[#FAEAEA] border border-[#B85450]/20 rounded-lg">
+          {(errorMsg || missingAssignedLocation) && (
+            <div role="alert" className="flex items-center gap-2 p-3 text-xs text-[#B85450] bg-[#FAEAEA] border border-[#B85450]/20 rounded-lg">
               <AlertCircle className="w-4 h-4 shrink-0" />
-              <span>{errorMsg}</span>
+              <span>{errorMsg || "Tu perfil necesita una sucursal asignada para registrar movimientos."}</span>
             </div>
           )}
 
@@ -173,6 +161,8 @@ export function InventoryAdjustmentModal({
               <button
                 type="button"
                 onClick={() => setMovementType("ENTRADA")}
+                disabled={submitting}
+                aria-pressed={movementType === "ENTRADA"}
                 className={`flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-lg border text-xs font-medium transition-all ${
                   movementType === "ENTRADA"
                     ? "bg-[#EBF5F0] border-[#3F7D58] text-[#3F7D58] shadow-xs"
@@ -186,6 +176,8 @@ export function InventoryAdjustmentModal({
               <button
                 type="button"
                 onClick={() => setMovementType("AJUSTE")}
+                disabled={submitting}
+                aria-pressed={movementType === "AJUSTE"}
                 className={`flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-lg border text-xs font-medium transition-all ${
                   movementType === "AJUSTE"
                     ? "bg-[#FDF5E4] border-[#D89B2B] text-[#D89B2B] shadow-xs"
@@ -199,6 +191,8 @@ export function InventoryAdjustmentModal({
               <button
                 type="button"
                 onClick={() => setMovementType("SALIDA")}
+                disabled={submitting}
+                aria-pressed={movementType === "SALIDA"}
                 className={`flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-lg border text-xs font-medium transition-all ${
                   movementType === "SALIDA"
                     ? "bg-[#FAEAEA] border-[#B85450] text-[#B85450] shadow-xs"
@@ -213,28 +207,33 @@ export function InventoryAdjustmentModal({
 
           {/* Buscador y Selección de Producto */}
           <div>
-            <label className="block text-xs font-semibold text-[#6B7A71] uppercase tracking-wider mb-1.5">
+            <label htmlFor="stock-movement-variant" className="block text-xs font-semibold text-[#6B7A71] uppercase tracking-wider mb-1.5">
               Producto / Variante
             </label>
-            <input
-              type="text"
-              placeholder="Buscar por SKU o modelo..."
-              value={searchFilter}
-              onChange={(e) => setSearchFilter(e.target.value)}
-              className="w-full mb-2 px-3 py-1.5 text-xs border border-[#DDD9D0] rounded-lg focus:outline-none focus:border-[#556B5D]"
-            />
+            {!preselectedVariantId && (
+              <input
+                type="text"
+                placeholder="Buscar por SKU o modelo..."
+                value={searchFilter}
+                disabled={submitting}
+                onChange={(e) => setSearchFilter(e.target.value)}
+                className="w-full mb-2 px-3 py-1.5 text-xs border border-[#DDD9D0] rounded-lg focus:outline-none focus:border-[#556B5D]"
+              />
+            )}
             <select
-              value={selectedVariantId}
+              id="stock-movement-variant"
+              value={variantId ?? ""}
+              disabled={loading || submitting || !!preselectedVariantId}
               onChange={(e) => setSelectedVariantId(e.target.value)}
               className="w-full px-3 py-2 text-sm border border-[#DDD9D0] rounded-lg bg-white text-[#26302B] focus:outline-none focus:border-[#556B5D]"
               required
             >
               {filteredItems.length === 0 ? (
-                <option value="">No hay variantes encontradas</option>
+                <option value="">{loading ? "Cargando variantes…" : "No hay variantes encontradas"}</option>
               ) : (
                 filteredItems.map((item) => (
                   <option key={item.variantId} value={item.variantId}>
-                    {item.sku} — {item.productName} ({item.colorName || "N/A"} / {item.sizeName || "N/A"}) — Stock Actual: {item.quantity}
+                    {[item.sku, item.productName, item.colorName, item.sleeveTypeName, item.sizeName].filter(Boolean).join(" · ")}
                   </option>
                 ))
               )}
@@ -243,35 +242,37 @@ export function InventoryAdjustmentModal({
 
           {/* Ubicación / Bodega */}
           <div>
-            <label className="block text-xs font-semibold text-[#6B7A71] uppercase tracking-wider mb-1.5">
+            <label htmlFor="stock-movement-location" className="block text-xs font-semibold text-[#6B7A71] uppercase tracking-wider mb-1.5">
               Ubicación / Almacén
             </label>
             <select
-              value={selectedLocationId}
-              onChange={(e) => setSelectedLocationId(e.target.value)}
+              id="stock-movement-location"
+              value={locationId ?? ""}
+              onChange={(e) => setLocationChoice(e.target.value)}
+              disabled={loading || submitting || !!preselectedLocationId || missingAssignedLocation}
               className="w-full px-3 py-2 text-sm border border-[#DDD9D0] rounded-lg bg-white text-[#26302B] focus:outline-none focus:border-[#556B5D]"
               required
             >
-              {locations.length === 0 ? (
-                <option value="">Bodega Principal</option>
-              ) : (
-                locations.map((loc) => (
+              <option value="">{loading ? "Cargando sucursales…" : "Selecciona una sucursal"}</option>
+              {locations.map((loc) => (
                   <option key={loc.id} value={loc.id}>
                     {loc.name}
                   </option>
-                ))
-              )}
+                ))}
             </select>
           </div>
 
           {/* Cantidad y Motivo */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Input
-              label={movementType === "AJUSTE" ? "Nuevo Stock Total" : "Cantidad a Mover"}
+              label={movementType === "AJUSTE" ? "Nuevo total de existencias" : movementType === "ENTRADA" ? "Piezas a agregar" : "Piezas a retirar"}
               type="number"
-              min="0"
-              value={quantity}
-              onChange={(e) => setQuantity(Number(e.target.value))}
+              min={movementType === "AJUSTE" ? 0 : 1}
+              step={1}
+              max={2147483647}
+              value={quantityInput}
+              disabled={submitting}
+              onChange={(e) => setQuantityInput(e.target.value)}
               required
             />
 
@@ -283,6 +284,7 @@ export function InventoryAdjustmentModal({
                 type="text"
                 placeholder="Ej. Reabastecimiento taller, merma..."
                 value={reason}
+                disabled={submitting}
                 onChange={(e) => setReason(e.target.value)}
                 className="w-full px-3 py-2 text-sm border border-[#DDD9D0] rounded-lg bg-white text-[#26302B] focus:outline-none focus:border-[#556B5D]"
               />
@@ -290,20 +292,21 @@ export function InventoryAdjustmentModal({
           </div>
 
           {/* Preview del Stock resultante */}
-          {selectedItem && (
+          {currentStock === null && <p className="text-xs text-[#6B7A71]">No se pudieron consultar las existencias de esta sucursal.</p>}
+          {typeof currentStock === "number" && (
             <div className="p-3 bg-[#F8F6F1] rounded-lg border border-[#E7E3DA] flex items-center justify-between text-xs text-[#6B7A71]">
-              <span>Stock Actual: <strong className="text-[#26302B]">{selectedItem.quantity}</strong></span>
-              <span>
+              <span>Stock Actual: <strong className="text-[#26302B]">{currentStock}</strong></span>
+              {validQuantity && <span>
                 Resultado Estimado:{" "}
                 <strong className="text-[#556B5D]">
                   {movementType === "ENTRADA"
-                    ? selectedItem.quantity + Number(quantity)
+                    ? currentStock + quantity
                     : movementType === "SALIDA"
-                    ? Math.max(0, selectedItem.quantity - Number(quantity))
-                    : Number(quantity)}{" "}
+                    ? Math.max(0, currentStock - quantity)
+                    : quantity}{" "}
                   unidades
                 </strong>
-              </span>
+              </span>}
             </div>
           )}
 
@@ -312,7 +315,7 @@ export function InventoryAdjustmentModal({
             <Button type="button" variant="outline" onClick={onClose} disabled={submitting}>
               Cancelar
             </Button>
-            <Button type="submit" loading={submitting}>
+            <Button type="submit" loading={submitting} disabled={loading || !variantId || !locationId || !validQuantity || missingAssignedLocation}>
               Guardar Movimiento
             </Button>
           </div>

@@ -1,6 +1,7 @@
 import { createClient } from "@/lib/supabase/client";
 import type { CartItem, PaymentMethod } from "@/types/domain.types";
 import { checkoutTargetForTenant } from "@/lib/mercado-pago/storefront";
+import { calculateSaleTotals, getSaleAdjustmentPercent, roundSaleAmount, saleLineSubtotal } from "@/lib/pos/sale-totals";
 
 const supabase = createClient();
 
@@ -11,6 +12,7 @@ export interface CompleteSaleParams {
   payments: { method: PaymentMethod; amount: number }[];
   clientId?: string | null;
   globalDiscountPercent?: number;
+  finalTotal?: number;
   notes?: string;
   /** ID de la sucursal/ubicación donde se realiza la venta */
   locationId?: string | null;
@@ -77,6 +79,18 @@ export const salesService = {
   async completeSale(
     params: CompleteSaleParams
   ): Promise<{ success: boolean; saleId?: string; ticketNumber?: string; error?: string }> {
+    const { items, finalTotal, globalDiscountPercent = 0 } = params;
+    const { subtotal, discountAmount, total } = calculateSaleTotals(items, globalDiscountPercent, finalTotal);
+    if (finalTotal !== undefined) {
+      if (!Number.isFinite(finalTotal) || finalTotal !== roundSaleAmount(finalTotal) || finalTotal <= 0 || finalTotal > subtotal) {
+        return { success: false, error: "El total ajustado debe ser mayor a cero y no superar el subtotal." };
+      }
+      const paid = params.payments.reduce((sum, payment) => sum + payment.amount, 0);
+      if (roundSaleAmount(paid) !== finalTotal) {
+        return { success: false, error: "Los pagos no coinciden con el total ajustado." };
+      }
+    }
+
     const checkoutTarget = checkoutTargetForTenant(params.tenantId);
     const live = checkoutTarget !== "test";
     if (checkoutTarget) {
@@ -88,7 +102,7 @@ export const salesService = {
         })),
         p_payments: params.payments,
         p_client_id: params.clientId || null,
-        p_discount: params.globalDiscountPercent ?? 0,
+        p_discount: finalTotal === undefined ? globalDiscountPercent : getSaleAdjustmentPercent(items, finalTotal),
         p_notes: params.notes ?? "",
         p_location_id: params.locationId || null,
       });
@@ -107,23 +121,11 @@ export const salesService = {
     const {
       tenantId,
       sellerId,
-      items,
       payments,
       clientId = null,
-      globalDiscountPercent = 0,
       notes = "",
       locationId = null,
     } = params;
-
-    // Calcular totales
-    const subtotal = items.reduce((acc, item) => {
-      const line = item.unitPrice * item.quantity;
-      const lineDiscount = line * (item.discountPercent / 100);
-      return acc + (line - lineDiscount);
-    }, 0);
-
-    const discountAmount = subtotal * (globalDiscountPercent / 100);
-    const total = subtotal - discountAmount;
 
     // 1. Generar numero de ticket
     const { data: ticketData, error: ticketError } = await supabase.rpc(
@@ -162,19 +164,15 @@ export const salesService = {
     const saleId = sale.id;
 
     // 3. Insertar detalle de items
-    const detalleRows = items.map((item) => {
-      const lineTotal = item.unitPrice * item.quantity;
-      const lineDiscount = lineTotal * (item.discountPercent / 100);
-      return {
-        tenant_id: tenantId,
-        sale_id: saleId,
-        variant_id: item.variantId,
-        quantity: item.quantity,
-        unit_price: item.unitPrice,
-        discount_pct: item.discountPercent,
-        subtotal: lineTotal - lineDiscount,
-      };
-    });
+    const detalleRows = items.map((item) => ({
+      tenant_id: tenantId,
+      sale_id: saleId,
+      variant_id: item.variantId,
+      quantity: item.quantity,
+      unit_price: item.unitPrice,
+      discount_pct: item.discountPercent,
+      subtotal: roundSaleAmount(saleLineSubtotal(item)),
+    }));
 
     const { error: detalleError } = await supabase
       .from("detalle_ventas")

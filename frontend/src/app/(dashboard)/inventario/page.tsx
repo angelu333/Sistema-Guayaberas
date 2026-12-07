@@ -79,8 +79,14 @@ function InventarioYProductosContent() {
   const [alerts, setAlerts] = useState<StockAlert[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [loadingInventory, setLoadingInventory] = useState(true);
-  const [isAdjustmentModalOpen, setIsAdjustmentModalOpen] = useState(false);
-  const [selectedVariantId, setSelectedVariantId] = useState<string | undefined>(undefined);
+  const [adjustmentTarget, setAdjustmentTarget] = useState<{ variantId?: string; locationId?: string } | null>(null);
+
+  const openAdjustment = (variantId?: string, locationId?: string) => {
+    setAdjustmentTarget({
+      variantId,
+      locationId: isSeller ? sellerLocationId : (locationId || selectedLocationId || undefined),
+    });
+  };
 
   // Modo de visualización de Existencias: "matrix" (Matriz por modelo/tallas) o "detailed" (lista por SKU)
   const [stockViewMode, setStockViewMode] = useState<"matrix" | "detailed">("matrix");
@@ -233,6 +239,7 @@ function InventarioYProductosContent() {
     productName: string;
     colorName: string | null;
     sleeveTypeName: string | null;
+    locationId: string;
     locationName: string;
     categoryName: string;
     salePrice: number;
@@ -251,7 +258,7 @@ function InventarioYProductosContent() {
     const map = new Map<string, GroupedStockRow>();
 
     filteredStock.forEach((item) => {
-      const key = `${item.productName}__${item.colorName || ""}__${item.sleeveTypeName || ""}__${item.locationName}`;
+      const key = JSON.stringify([item.productName, item.colorName, item.sleeveTypeName, item.locationId]);
 
       if (!map.has(key)) {
         map.set(key, {
@@ -259,6 +266,7 @@ function InventarioYProductosContent() {
           productName: item.productName,
           colorName: item.colorName,
           sleeveTypeName: item.sleeveTypeName,
+          locationId: item.locationId,
           locationName: item.locationName,
           categoryName: item.categoryName,
           salePrice: item.salePrice,
@@ -493,7 +501,7 @@ function InventarioYProductosContent() {
           {/* Botón de Entrada de Mercancía — visible solo para sellers */}
           {isSeller && (
             <Button
-              onClick={() => { setSelectedVariantId(undefined); setIsAdjustmentModalOpen(true); }}
+              onClick={() => openAdjustment()}
               className="bg-[#3F7D58] hover:bg-[#2d6040] text-white"
             >
               <PackagePlus className="w-4 h-4 mr-1.5" />
@@ -510,7 +518,7 @@ function InventarioYProductosContent() {
                   Nuevo Producto
                 </Button>
               ) : (
-                <Button onClick={() => { setSelectedVariantId(undefined); setIsAdjustmentModalOpen(true); }}>
+                <Button onClick={() => openAdjustment()}>
                   <Plus className="w-4 h-4 mr-1.5" />
                   Movimiento Stock
                 </Button>
@@ -732,10 +740,7 @@ function InventarioYProductosContent() {
                                   <button
                                     key={s.variantId}
                                     type="button"
-                                    onClick={() => {
-                                      setSelectedVariantId(s.variantId);
-                                      setIsAdjustmentModalOpen(true);
-                                    }}
+                                    onClick={() => openAdjustment(s.variantId, grp.locationId)}
                                     title={`Talla ${s.sizeName} (SKU: ${s.sku}) · Clic para Entrada o Ajuste`}
                                     className={`px-2 py-1 rounded-lg text-xs font-bold transition-all flex items-center gap-1 border shadow-xs cursor-pointer ${
                                       s.quantity === 0
@@ -821,10 +826,7 @@ function InventarioYProductosContent() {
                                           size="sm"
                                           variant="outline"
                                           className="text-xs h-7 px-2 shrink-0 font-bold text-[#556B5D]"
-                                          onClick={() => {
-                                            setSelectedVariantId(sz.variantId);
-                                            setIsAdjustmentModalOpen(true);
-                                          }}
+                                          onClick={() => openAdjustment(sz.variantId, grp.locationId)}
                                         >
                                           {isSeller ? "+ Entrada" : "+ Ajuste"}
                                         </Button>
@@ -906,7 +908,7 @@ function InventarioYProductosContent() {
                               {/* Seller: solo puede registrar entrada de mercancía */}
                               {isSeller && (
                                 <button
-                                  onClick={() => { setSelectedVariantId(item.variantId); setIsAdjustmentModalOpen(true); }}
+                                  onClick={() => openAdjustment(item.variantId, item.locationId)}
                                   className="text-xs font-semibold text-[#3F7D58] hover:underline cursor-pointer"
                                 >
                                   + Entrada
@@ -915,7 +917,7 @@ function InventarioYProductosContent() {
                               {/* Admin: ajuste y eliminar */}
                               {isAdmin && (
                                 <>
-                                  <button onClick={() => { setSelectedVariantId(item.variantId); setIsAdjustmentModalOpen(true); }} className="text-xs font-semibold text-[#556B5D] hover:underline cursor-pointer">+ Ajustar</button>
+                                  <button onClick={() => openAdjustment(item.variantId, item.locationId)} className="text-xs font-semibold text-[#556B5D] hover:underline cursor-pointer">+ Ajustar</button>
                                   <button onClick={() => handleDeleteVariant(item)} className="p-1 text-[#B85450] hover:bg-[#FAEAEA] rounded-lg cursor-pointer"><Trash2 className="w-3.5 h-3.5" /></button>
                                 </>
                               )}
@@ -1214,10 +1216,7 @@ function InventarioYProductosContent() {
                                         <td className="p-2.5 pr-4 text-right">
                                           <div className="flex items-center justify-end gap-1">
                                             <button
-                                              onClick={() => {
-                                                setSelectedVariantId(v.id);
-                                                setIsAdjustmentModalOpen(true);
-                                              }}
+                                              onClick={() => openAdjustment(v.id)}
                                               className="text-xs font-semibold text-[#556B5D] hover:underline cursor-pointer"
                                             >
                                               + Ajuste
@@ -1349,12 +1348,18 @@ function InventarioYProductosContent() {
       )}
 
       {/* Modales */}
-      <InventoryAdjustmentModal
-        isOpen={isAdjustmentModalOpen}
-        onClose={() => setIsAdjustmentModalOpen(false)}
-        onSuccess={loadInventoryData}
-        preselectedVariantId={selectedVariantId}
-      />
+      {adjustmentTarget && effectiveTenantId && (
+        <InventoryAdjustmentModal
+          key={effectiveTenantId}
+          tenantId={effectiveTenantId}
+          userId={session?.userId}
+          onClose={() => setAdjustmentTarget(null)}
+          onSuccess={loadInventoryData}
+          preselectedVariantId={adjustmentTarget.variantId}
+          preselectedLocationId={adjustmentTarget.locationId}
+          requiresAssignedLocation={isSeller}
+        />
+      )}
 
       <QuickProductModal
         isOpen={showProductModal}

@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { calculateSaleTotals, getSaleAdjustmentPercent } from "../src/lib/pos/sale-totals.ts";
 
 // Install @electric-sql/pglite into a temporary directory and pass that path.
 // This script never reads .env files or connects to a hosted database.
@@ -283,6 +284,42 @@ try {
   assert.equal((await db.query("SELECT quantity FROM public.existencias WHERE variant_id=$1",[avarisVariant])).rows[0].quantity,0);
   assert.deepEqual((await db.query("SELECT * FROM public.checkout_live_installation WHERE tenant_id=$1",[realTenant])).rows[0],betelBefore);
   console.log("OK · Avaris uses its own disabled-by-default configuration, POS, inventory and sales");
+
+  const otherAvarisLocation = randomUUID();
+  await db.query("INSERT INTO public.ubicaciones(id,tenant_id,name) VALUES($1,$2,'Sucursal de ajuste fixture')",
+    [otherAvarisLocation,avaris]);
+  const moveAvarisStock = (location, type, quantity) => db.query(
+    "INSERT INTO public.movimientos_inventario(tenant_id,variant_id,location_id,type,quantity,user_id) VALUES($1,$2,$3,$4,$5,$6) RETURNING quantity_before,quantity_after",
+    [avaris,avarisVariant,location,type,quantity,avarisSeller]);
+  assert.deepEqual((await moveAvarisStock(avarisLocation,"ENTRADA",5)).rows[0], {quantity_before:0,quantity_after:5});
+  assert.deepEqual((await moveAvarisStock(otherAvarisLocation,"ENTRADA",2)).rows[0], {quantity_before:0,quantity_after:2});
+  assert.deepEqual((await moveAvarisStock(avarisLocation,"ENTRADA",3)).rows[0], {quantity_before:5,quantity_after:8});
+
+  async function sellAvarisAtCounter(unitPrice, lineDiscount, customerDiscount, finalTotal, expected) {
+    const items = [{variantId:avarisVariant,quantity:1,unitPrice,discountPercent:lineDiscount}];
+    const totals = calculateSaleTotals(items,customerDiscount,finalTotal);
+    assert.deepEqual(totals,expected);
+    const discount = getSaleAdjustmentPercent(items,totals.total);
+    await db.exec("SET ROLE authenticated; SELECT set_config('request.jwt.claim.role','authenticated',false)");
+    const {sale} = (await db.query("SELECT public.checkout_complete_live_pos_sale($1,$2,$3,NULL,$4,'POS adjustment fixture',$5) AS sale",
+      [avarisSeller,JSON.stringify(items),JSON.stringify([{method:"cash",amount:totals.total}]),discount,avarisLocation])).rows[0];
+    await db.exec("RESET ROLE; SELECT set_config('request.jwt.claim.role','',false)");
+    const actual = (await db.query("SELECT v.subtotal::float8 AS subtotal,v.discount_amount::float8 AS discount,v.total::float8 AS total,p.amount::float8 AS paid FROM public.ventas v JOIN public.pagos_venta p ON p.sale_id=v.id WHERE v.id=$1",[sale.saleId])).rows[0];
+    assert.deepEqual(actual,{subtotal:expected.subtotal,discount:expected.discountAmount,total:expected.total,paid:expected.total});
+  }
+  await sellAvarisAtCounter(780,0,15,700,{subtotal:780,discountAmount:80,total:700});
+  await sellAvarisAtCounter(780,0,15,undefined,{subtotal:780,discountAmount:117,total:663});
+  await sellAvarisAtCounter(99.99,50,20,45.01,{subtotal:50,discountAmount:4.99,total:45.01});
+  await sellAvarisAtCounter(10.05,0,10,undefined,{subtotal:10.05,discountAmount:1,total:9.05});
+  const getVariantStock = async (location) => (await db.query(
+    "SELECT quantity FROM public.existencias WHERE tenant_id=$1 AND variant_id=$2 AND location_id=$3",
+    [avaris,avarisVariant,location])).rows[0].quantity;
+  assert.equal(await getVariantStock(avarisLocation),4);
+  assert.equal(await getVariantStock(otherAvarisLocation),2);
+  await moveAvarisStock(avarisLocation,"AJUSTE",0);
+  assert.equal(await getVariantStock(avarisLocation),0);
+  assert.equal(await getVariantStock(otherAvarisLocation),2);
+  console.log("OK · exact POS overrides, automatic discounts and location-specific inventory increases");
 
   await db.exec(sqlFile("migrations/029_avaris_order_emails.sql"));
   const claimEmails = () => db.query("SELECT * FROM public.claim_avaris_checkout_emails()");

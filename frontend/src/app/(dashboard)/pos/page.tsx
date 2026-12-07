@@ -32,6 +32,7 @@ import { clientsService } from "@/services/clients.service";
 import { productsService } from "@/services/products.service";
 import type { ProductVariant, PaymentMethod, Client } from "@/types/domain.types";
 import { createClient } from "@/lib/supabase/client";
+import { calculateSaleTotals, roundSaleAmount, saleLineSubtotal } from "@/lib/pos/sale-totals";
 import { POSVariantSelectModal, type GroupedPOSProduct } from "@/components/pos/POSVariantSelectModal";
 
 const supabase = createClient();
@@ -40,6 +41,7 @@ type CheckoutStep = "cart" | "payment" | "success";
 
 interface TicketData {
   ticketNumber: string;
+  clientName: string;
   items: { sku: string; productName: string; colorName: string | null; sizeName: string | null; quantity: number; unitPrice: number; subtotal: number }[];
   subtotal: number;
   discountAmount: number;
@@ -47,6 +49,13 @@ interface TicketData {
   payments: { method: PaymentMethod; amount: number }[];
   change: number;
   createdAt: string;
+}
+
+function parseSaleAmount(value: string) {
+  const normalized = value.trim();
+  if (!/^(?:\d+(?:[.,]\d{0,2})?|[.,]\d{1,2})$/.test(normalized)) return NaN;
+  const amount = Number(normalized.replace(",", "."));
+  return Number.isSafeInteger(Math.round(amount * 100)) ? amount : NaN;
 }
 
 export default function POSPage() {
@@ -61,7 +70,8 @@ export default function POSPage() {
   const [loadingVariants, setLoadingVariants] = useState(true);
   const [checkoutStep, setCheckoutStep] = useState<CheckoutStep>("cart");
   const [selectedPaymentMethod, setSelectedPaymentMethod] = useState<PaymentMethod>("cash");
-  const [cashReceived, setCashReceived] = useState<string>("");
+  const [cashReceived, setCashReceived] = useState<string | null>(null);
+  const [adjustedTotalInput, setAdjustedTotalInput] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [lastTicket, setLastTicket] = useState<TicketData | null>(null);
@@ -197,19 +207,25 @@ export default function POSPage() {
     cart.addItem(variant, quantity);
   };
 
-  // Manejo de totales calculados desde el store
-  const subtotal = cart.subtotal();
-  const discountAmount = cart.discountAmount();
-  const total = cart.total();
+  const { subtotal, discountAmount, total } = calculateSaleTotals(cart.items, cart.globalDiscountPercent);
+  const requestedTotal = adjustedTotalInput === null ? total : parseSaleAmount(adjustedTotalInput);
+  const validTotal = Number.isFinite(requestedTotal) && requestedTotal > 0 && requestedTotal <= subtotal;
+  const receivedCash = cashReceived === null ? requestedTotal : parseSaleAmount(cashReceived);
+  const validPayment = validTotal && (selectedPaymentMethod !== "cash" || receivedCash >= requestedTotal);
+  const change = selectedPaymentMethod === "cash" && validPayment
+    ? roundSaleAmount(receivedCash - requestedTotal)
+    : 0;
 
   const handleStartCheckout = () => {
     if (cart.items.length === 0) return;
     setErrorMsg(null);
-    setCashReceived(total.toString());
+    setAdjustedTotalInput(null);
+    setCashReceived(null);
     setCheckoutStep("payment");
   };
 
   const handleProcessPayment = async () => {
+    if (!validPayment || isSubmitting) return;
     if (!effectiveTenantId) {
       setErrorMsg("No hay un negocio activo.");
       return;
@@ -218,8 +234,8 @@ export default function POSPage() {
     setIsSubmitting(true);
 
     try {
-      const parsedCash = parseFloat(cashReceived) || total;
-      const change = selectedPaymentMethod === "cash" ? Math.max(0, parsedCash - total) : 0;
+      const saleTotals = calculateSaleTotals(cart.items, cart.globalDiscountPercent, requestedTotal);
+      const payments = [{ method: selectedPaymentMethod, amount: saleTotals.total }];
 
       const result = await salesService.completeSale({
         tenantId: effectiveTenantId,
@@ -227,14 +243,9 @@ export default function POSPage() {
         locationId: session?.locationId || null,
         clientId: cart.clientId,
         items: cart.items,
-        globalDiscountPercent: cart.globalDiscountPercent,
+        finalTotal: saleTotals.total,
         notes: cart.notes,
-        payments: [
-          {
-            method: selectedPaymentMethod,
-            amount: total,
-          },
-        ],
+        payments,
       });
 
       if (!result.success || !result.ticketNumber) {
@@ -243,6 +254,7 @@ export default function POSPage() {
 
       setLastTicket({
         ticketNumber: result.ticketNumber,
+        clientName: clients.find((client) => client.id === cart.clientId)?.fullName || "Público General",
         items: cart.items.map((i) => ({
           sku: i.variant.sku,
           productName: i.variant.product?.name || "Guayabera",
@@ -251,17 +263,10 @@ export default function POSPage() {
           sleeveName: i.variant.sleeveType?.name || null,
           quantity: i.quantity,
           unitPrice: i.unitPrice,
-          subtotal: i.unitPrice * i.quantity,
+          subtotal: roundSaleAmount(saleLineSubtotal(i)),
         })),
-        subtotal,
-        discountAmount,
-        total,
-        payments: [
-          {
-            method: selectedPaymentMethod,
-            amount: total,
-          },
-        ],
+        ...saleTotals,
+        payments,
         change,
         createdAt: new Date().toISOString(),
       });
@@ -287,7 +292,8 @@ export default function POSPage() {
   };
 
   return (
-    <div className="flex flex-col lg:flex-row h-[calc(100vh-65px)] overflow-hidden bg-[#F8F6F1]">
+    <>
+    <div className="flex flex-col lg:flex-row h-[calc(100vh-65px)] overflow-hidden bg-[#F8F6F1] print:hidden">
       {/* ============================================================
           PANEL IZQUIERDO: CATÁLOGO AGRUPADO POR MODELO DE GUAYABERA
           ============================================================ */}
@@ -459,7 +465,7 @@ export default function POSPage() {
 
         {/* Selector de Cliente */}
         <div className="p-3 border-b border-[#DDD9D0] bg-white">
-          <label className="block text-[10px] font-bold text-[#6B7A71] uppercase tracking-wider mb-1 flex items-center justify-between">
+          <label htmlFor="pos-client" className="block text-[10px] font-bold text-[#6B7A71] uppercase tracking-wider mb-1 flex items-center justify-between">
             <span className="flex items-center gap-1">
               <User className="w-3.5 h-3.5 text-[#556B5D]" /> Cliente Asignado
             </span>
@@ -468,6 +474,8 @@ export default function POSPage() {
             )}
           </label>
           <select
+            id="pos-client"
+            disabled={isSubmitting}
             value={cart.clientId || ""}
             onChange={(e) => {
               const val = e.target.value;
@@ -478,9 +486,7 @@ export default function POSPage() {
                 const found = clients.find((c) => c.id === val);
                 if (found) {
                   cart.setClient(found.id, found.fullName);
-                  if (found.discountPercent > 0) {
-                    cart.setGlobalDiscount(found.discountPercent);
-                  }
+                  cart.setGlobalDiscount(found.discountPercent);
                 }
               }
             }}
@@ -603,15 +609,61 @@ export default function POSPage() {
               <h3 className="font-bold text-sm text-[#26302B]">Método de Pago</h3>
               <button
                 onClick={() => setCheckoutStep("cart")}
+                disabled={isSubmitting}
                 className="text-xs text-[#556B5D] hover:underline"
               >
                 Volver al Carrito
               </button>
             </div>
 
+            <section className="rounded-xl border border-[#DDD9D0] bg-[#F8F6F1] p-3 space-y-2 text-xs text-[#26302B]">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold">Subtotal</span>
+                <span className="font-mono">${subtotal.toFixed(2)}</span>
+              </div>
+              {validTotal && requestedTotal < subtotal && (
+                <div className="flex justify-between gap-2">
+                  <span>Descuento</span>
+                  <span className="font-mono">-${roundSaleAmount(subtotal - requestedTotal).toFixed(2)}</span>
+                </div>
+              )}
+              <div className="flex items-center justify-between gap-2 border-t border-[#DDD9D0] pt-2">
+                <span className="font-semibold">Total a cobrar</span>
+                <strong className="font-mono text-sm">{validTotal ? `$${requestedTotal.toFixed(2)} MXN` : "—"}</strong>
+              </div>
+              {adjustedTotalInput === null ? (
+                <Button type="button" variant="outline" size="sm" disabled={isSubmitting || subtotal <= 0} onClick={() => setAdjustedTotalInput(total.toFixed(2))}>
+                  <Percent className="h-3.5 w-3.5" />
+                  Ajustar total
+                </Button>
+              ) : (
+                <div className="space-y-1.5 pt-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <label htmlFor="pos-final-total" className="font-semibold">Total acordado (MXN)</label>
+                    <button type="button" disabled={isSubmitting} onClick={() => setAdjustedTotalInput(null)} className="font-semibold text-[#556B5D] underline underline-offset-2">
+                      Quitar ajuste
+                    </button>
+                  </div>
+                  <input
+                    id="pos-final-total"
+                    inputMode="decimal"
+                    autoFocus
+                    aria-invalid={!validTotal}
+                    value={adjustedTotalInput}
+                    disabled={isSubmitting}
+                    onFocus={(event) => event.target.select()}
+                    onChange={(event) => setAdjustedTotalInput(event.target.value)}
+                    className="w-full rounded-lg border border-[#DDD9D0] bg-white px-3 py-2 font-mono text-sm focus:border-[#556B5D] focus:outline-none"
+                  />
+                  {!validTotal && <p className="text-[#B85450]">Escribe un importe entre $0.01 y ${subtotal.toFixed(2)}.</p>}
+                </div>
+              )}
+            </section>
+
             <div className="grid grid-cols-3 gap-2">
               <button
                 onClick={() => setSelectedPaymentMethod("cash")}
+                disabled={isSubmitting}
                 className={`p-3 rounded-xl border flex flex-col items-center gap-1.5 text-xs font-bold transition-all ${
                   selectedPaymentMethod === "cash"
                     ? "bg-[#556B5D] text-white border-[#556B5D] shadow-sm"
@@ -624,6 +676,7 @@ export default function POSPage() {
 
               <button
                 onClick={() => setSelectedPaymentMethod("card")}
+                disabled={isSubmitting}
                 className={`p-3 rounded-xl border flex flex-col items-center gap-1.5 text-xs font-bold transition-all ${
                   selectedPaymentMethod === "card"
                     ? "bg-[#556B5D] text-white border-[#556B5D] shadow-sm"
@@ -636,6 +689,7 @@ export default function POSPage() {
 
               <button
                 onClick={() => setSelectedPaymentMethod("transfer")}
+                disabled={isSubmitting}
                 className={`p-3 rounded-xl border flex flex-col items-center gap-1.5 text-xs font-bold transition-all ${
                   selectedPaymentMethod === "transfer"
                     ? "bg-[#556B5D] text-white border-[#556B5D] shadow-sm"
@@ -649,23 +703,26 @@ export default function POSPage() {
 
             {selectedPaymentMethod === "cash" && (
               <div className="space-y-2 pt-2">
-                <label className="block text-xs font-bold text-[#26302B]">Monto Recibido en Efectivo:</label>
+                <label htmlFor="pos-cash-received" className="block text-xs font-bold text-[#26302B]">Monto recibido en efectivo</label>
                 <input
-                  type="number"
-                  value={cashReceived}
+                  id="pos-cash-received"
+                  inputMode="decimal"
+                  value={cashReceived ?? (validTotal ? requestedTotal.toFixed(2) : "")}
+                  disabled={isSubmitting}
                   onChange={(e) => setCashReceived(e.target.value)}
                   className="w-full px-3 py-2 text-base font-bold font-mono border border-[#DDD9D0] rounded-xl"
                   placeholder="0.00"
                 />
 
-                {parseFloat(cashReceived) >= total && (
+                {validPayment && (
                   <div className="p-3 bg-[#EBF5F0] border border-[#A7D7B9] rounded-xl flex items-center justify-between text-xs">
                     <span className="font-bold text-[#26302B]">Cambio / Vuelto:</span>
                     <span className="font-mono font-bold text-[#3F7D58] text-base">
-                      ${(parseFloat(cashReceived) - total).toFixed(2)} MXN
+                      ${change.toFixed(2)} MXN
                     </span>
                   </div>
                 )}
+                {validTotal && !validPayment && <p className="text-xs text-[#B85450]">El efectivo recibido debe cubrir el total a cobrar.</p>}
               </div>
             )}
 
@@ -677,10 +734,10 @@ export default function POSPage() {
 
             <Button
               className="w-full bg-[#3F7D58] hover:bg-[#326446] text-white font-bold py-3 text-sm rounded-xl mt-4"
-              disabled={isSubmitting}
+              disabled={isSubmitting || !validPayment}
               onClick={handleProcessPayment}
             >
-              {isSubmitting ? "Procesando Venta..." : `Confirmar Pago de $${total.toFixed(2)}`}
+              {isSubmitting ? "Procesando venta…" : validTotal ? `Confirmar pago de $${requestedTotal.toFixed(2)}` : "Confirmar pago"}
             </Button>
           </div>
         )}
@@ -698,6 +755,10 @@ export default function POSPage() {
             </div>
 
             <div className="w-full p-4 bg-[#F8F6F1] rounded-2xl border border-[#DDD9D0] space-y-2 text-xs text-left font-mono">
+              <div className="flex justify-between"><span>Subtotal</span><span>${lastTicket.subtotal.toFixed(2)}</span></div>
+              {lastTicket.discountAmount > 0 && (
+                <div className="flex justify-between"><span>Descuento</span><span>-${lastTicket.discountAmount.toFixed(2)}</span></div>
+              )}
               <div className="flex justify-between font-bold text-sm text-[#26302B] border-b border-[#DDD9D0] pb-2">
                 <span>TOTAL:</span>
                 <span>${lastTicket.total.toFixed(2)}</span>
@@ -719,12 +780,11 @@ export default function POSPage() {
                   setDownloadingPdf(true);
                   try {
                     const { downloadSaleReceiptPDF } = await import("@/lib/pdf/sale-receipt-pdf");
-                    const clientObj = clients.find((c) => c.id === cart.clientId);
                     await downloadSaleReceiptPDF(
                       {
                         ticketNumber: lastTicket.ticketNumber,
                         createdAt: lastTicket.createdAt,
-                        clientName: clientObj?.fullName || "Público General",
+                        clientName: lastTicket.clientName,
                         sellerName: session?.fullName || null,
                         locationName: tenant?.name || null,
                         subtotal: lastTicket.subtotal,
@@ -803,5 +863,37 @@ export default function POSPage() {
         onAddToCart={handleAddToCartFromModal}
       />
     </div>
+    {lastTicket && (
+      <article className="hidden print:block print:w-[64mm] print:max-w-full print:font-mono print:text-[10px] print:leading-snug print:text-black">
+        <div className="text-center border-b border-dashed border-black pb-2">
+          <h1 className="font-bold text-sm">{tenant?.name || session?.companyName || "Punto de venta"}</h1>
+          <p>Ticket {lastTicket.ticketNumber}</p>
+          <p>{new Date(lastTicket.createdAt).toLocaleString("es-MX")}</p>
+          <p>{lastTicket.clientName}</p>
+        </div>
+        <ul className="py-2 space-y-1.5 border-b border-dashed border-black">
+          {lastTicket.items.map((item, index) => (
+            <li key={index} className="break-inside-avoid">
+              <p>{item.productName} {[item.colorName, item.sizeName].filter(Boolean).join(" · ")}</p>
+              <div className="flex justify-between gap-2">
+                <span>{item.quantity} × ${item.unitPrice.toFixed(2)}</span>
+                <span>${item.subtotal.toFixed(2)}</span>
+              </div>
+            </li>
+          ))}
+        </ul>
+        <div className="pt-2 space-y-1 break-inside-avoid">
+          <div className="flex justify-between"><span>Subtotal</span><span>${lastTicket.subtotal.toFixed(2)}</span></div>
+          {lastTicket.discountAmount > 0 && (
+            <div className="flex justify-between"><span>Descuento</span><span>-${lastTicket.discountAmount.toFixed(2)}</span></div>
+          )}
+          <div className="flex justify-between font-bold"><span>Total (MXN)</span><span>${lastTicket.total.toFixed(2)}</span></div>
+          {lastTicket.change > 0 && (
+            <div className="flex justify-between"><span>Cambio</span><span>${lastTicket.change.toFixed(2)}</span></div>
+          )}
+        </div>
+      </article>
+    )}
+    </>
   );
 }

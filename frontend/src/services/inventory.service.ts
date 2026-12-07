@@ -124,8 +124,8 @@ export const inventoryService = {
   /**
    * Obtiene TODAS las variantes del tenant para el modal de ajuste (incluso con stock 0)
    */
-  async getAllVariantsForAdjustment(tenantId: string): Promise<StockItemView[]> {
-    const { data: variants, error } = await supabase
+  async getAllVariantsForAdjustment(tenantId: string, variantId?: string): Promise<StockItemView[]> {
+    const query = supabase
       .from("variantes_producto")
       .select(`
         id,
@@ -142,16 +142,18 @@ export const inventoryService = {
       `)
       .eq("tenant_id", tenantId)
       .eq("is_active", true);
+    const { data: variants, error } = await (variantId ? query.eq("id", variantId) : query);
 
     if (error || !variants) {
       console.error("Error al obtener variantes para ajuste:", error);
       return [];
     }
 
-    const { data: stockData } = await supabase
+    const stockQuery = supabase
       .from("existencias")
       .select("variant_id, quantity, location_id, ubicaciones(name)")
       .eq("tenant_id", tenantId);
+    const { data: stockData } = await (variantId ? stockQuery.eq("variant_id", variantId) : stockQuery);
 
     const stockMap = new Map<string, number>();
     (stockData || []).forEach((st: any) => {
@@ -179,6 +181,18 @@ export const inventoryService = {
         updatedAt: new Date().toISOString(),
       };
     });
+  },
+
+  async getVariantQuantity(tenantId: string, variantId: string, locationId: string): Promise<number> {
+    const { data, error } = await supabase
+      .from("existencias")
+      .select("quantity")
+      .eq("tenant_id", tenantId)
+      .eq("variant_id", variantId)
+      .eq("location_id", locationId)
+      .maybeSingle();
+    if (error) throw error;
+    return data?.quantity ?? 0;
   },
 
   /**
