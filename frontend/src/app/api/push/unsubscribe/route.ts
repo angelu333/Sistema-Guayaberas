@@ -4,6 +4,7 @@
 // ================================================================
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import { requireInternalUser } from "@/lib/supabase/verify-tenant";
 
 const supabaseAdmin = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -18,11 +19,17 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Faltan parámetros." }, { status: 400 });
     }
 
+    const actor = await requireInternalUser(tenantId);
+    if (!actor || (userId && actor.userId !== userId)) {
+      return NextResponse.json({ error: "No autorizado." }, { status: 403 });
+    }
+
     const { error } = await supabaseAdmin
       .from("push_subscriptions")
       .delete()
       .eq("endpoint", endpoint)
-      .eq("tenant_id", tenantId);
+      .eq("tenant_id", actor.tenantId)
+      .eq("user_id", actor.userId);
 
     if (error) {
       return NextResponse.json({ error: error.message }, { status: 500 });

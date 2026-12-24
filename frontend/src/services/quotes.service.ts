@@ -252,7 +252,8 @@ export const quotesService = {
    * Obtiene una cotización específica por ID (incluyendo info del tenant para vista pública/ticket)
    */
   async getQuoteById(quoteId: string): Promise<QuoteRecord | null> {
-    const { data: r, error } = await supabase
+    let r: any = null;
+    const { data, error } = await supabase
       .from("cotizaciones")
       .select(`
         id,
@@ -290,8 +291,19 @@ export const quotesService = {
       .eq("id", quoteId)
       .single();
 
-    if (error || !r) {
-      console.error("Error al obtener cotización por ID:", error);
+    if (!error && data) {
+      r = data;
+    } else {
+      const { data: rpcData, error: rpcError } = await supabase.rpc("get_public_quote", {
+        p_quote_id: quoteId,
+      });
+      if (!rpcError && rpcData) {
+        r = rpcData;
+      }
+    }
+
+    if (!r) {
+      if (error) console.error("Error al obtener cotización por ID:", error);
       return null;
     }
 

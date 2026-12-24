@@ -100,22 +100,6 @@ export function PublicCartDrawer({
       }
 
       quoteNumber = data.quoteNumber;
-
-      // La notificación push es opcional; no debe impedir que se envíe el pedido.
-      try {
-        await fetch("/api/push/send-quote", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            tenantId,
-            quoteNumber,
-            totalPieces,
-            totalAmount,
-          }),
-        });
-      } catch (err) {
-        console.warn("No se pudo enviar la notificación push:", err);
-      }
     } catch (err) {
       console.error("No se pudo registrar cotización automática en Supabase:", err);
       const detail = err instanceof Error ? err.message : "Error desconocido.";

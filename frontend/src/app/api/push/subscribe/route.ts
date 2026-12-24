@@ -4,6 +4,7 @@
 // ================================================================
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import { requireInternalUser } from "@/lib/supabase/verify-tenant";
 
 const supabaseAdmin = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -21,13 +22,18 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const actor = await requireInternalUser(tenantId);
+    if (!actor || actor.userId !== userId) {
+      return NextResponse.json({ error: "No autorizado." }, { status: 403 });
+    }
+
     // Guardar o actualizar la suscripción en la tabla push_subscriptions
     const { error } = await supabaseAdmin
       .from("push_subscriptions")
       .upsert(
         {
-          tenant_id: tenantId,
-          user_id: userId,
+          tenant_id: actor.tenantId,
+          user_id: actor.userId,
           endpoint: subscription.endpoint,
           p256dh: subscription.keys?.p256dh,
           auth: subscription.keys?.auth,

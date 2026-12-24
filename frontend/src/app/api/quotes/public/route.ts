@@ -1,5 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 import { NextRequest, NextResponse } from "next/server";
+import { sendPushToTenant } from "@/lib/push/send-push";
 
 const SUPABASE_URL =
   process.env.NEXT_PUBLIC_SUPABASE_URL || "";
@@ -133,6 +134,20 @@ export async function POST(req: NextRequest) {
     }
 
     console.log(`[API/QUOTES/PUBLIC] Cotización creada con éxito: ${quoteNumber} (${quote.id}) para tenant: ${tenantId}`);
+
+    // Notificar al tenant desde el servidor tras crear una cotización válida.
+    await sendPushToTenant(tenantId, {
+      title: "Nueva Cotizacion Recibida",
+      body: `Folio ${quoteNumber} — ${totalPieces} prenda${totalPieces !== 1 ? "s" : ""} ($${Number(rawSubtotal).toLocaleString("es-MX", { minimumFractionDigits: 2 })} MXN) desde el Catalogo Digital`,
+      tag: `cotizacion-${quoteNumber}`,
+      data: {
+        url: "/ventas",
+        type: "sale",
+        quoteNumber,
+      },
+    }).catch((err) => {
+      console.warn("[API/QUOTES/PUBLIC] No se pudo enviar notificación push:", err);
+    });
 
     return NextResponse.json({
       success: true,

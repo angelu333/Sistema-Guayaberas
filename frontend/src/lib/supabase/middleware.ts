@@ -17,7 +17,7 @@ export async function updateSession(request: NextRequest) {
     pathname === "/api/checkout-avaris" ||
     pathname.startsWith("/api/checkout-avaris/") ||
     pathname === "/api/admin/mercado-pago/callback" ||
-    pathname.startsWith("/api/push") ||
+    pathname === "/api/auth/register" ||
     pathname.startsWith("/offline.html") ||
     pathname === "/manifest.json" ||
     pathname === "/sw.js";
