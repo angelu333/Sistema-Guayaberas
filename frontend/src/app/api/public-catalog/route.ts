@@ -13,13 +13,15 @@ const supabaseAdmin = createClient(
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export async function GET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
     const slug = searchParams.get("slug");
     const tenantIdParam = searchParams.get("tenantId");
 
-    let tenantId = tenantIdParam;
+    let tenantId: string | null = null;
     let tenantData: any = null;
 
     if (slug) {
@@ -60,6 +62,22 @@ export async function GET(req: NextRequest) {
       if (tenantData) {
         tenantId = tenantData.id;
       }
+    } else if (tenantIdParam) {
+      if (!UUID_REGEX.test(tenantIdParam.trim())) {
+        return NextResponse.json({ error: "Empresa no encontrada" }, { status: 404 });
+      }
+      const { data: tData } = await supabaseAdmin
+        .from("tenants")
+        .select("id, name, slug, rfc, phone, email, address, logo_url, whatsapp, is_active, tenant_settings(*)")
+        .eq("id", tenantIdParam.trim())
+        .eq("is_active", true)
+        .limit(1)
+        .maybeSingle();
+
+      if (tData) {
+        tenantData = tData;
+        tenantId = tData.id;
+      }
     }
 
     if (!tenantId) {
@@ -77,7 +95,6 @@ export async function GET(req: NextRequest) {
           id,
           sku,
           sale_price,
-          cost_price,
           min_stock,
           is_active,
           productos!inner(
@@ -237,7 +254,7 @@ export async function GET(req: NextRequest) {
         sleeveTypeId: v.tipos_manga?.id || null,
         sleeveType: v.tipos_manga ? { id: v.tipos_manga.id, tenantId, name: v.tipos_manga.name, isActive: true } : null,
         sku: v.sku,
-        costPrice: Number(v.cost_price || 0),
+        costPrice: 0,
         salePrice: Number(v.sale_price || 0),
         minStock: v.min_stock || 0,
         isActive: v.is_active,
@@ -282,10 +299,10 @@ export async function GET(req: NextRequest) {
         "Cache-Control": "no-store, max-age=0",
       },
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("Error en GET /api/public-catalog:", error);
     return NextResponse.json(
-      { error: error.message || "Error interno del servidor" },
+      { error: "Error interno del servidor" },
       { status: 500 }
     );
   }

@@ -209,7 +209,6 @@ export const publicCatalogService = {
         id,
         sku,
         sale_price,
-        cost_price,
         min_stock,
         is_active,
         productos!inner(
@@ -321,7 +320,7 @@ export const publicCatalogService = {
         sleeveTypeId: v.tipos_manga?.id || null,
         sleeveType: v.tipos_manga ? { id: v.tipos_manga.id, tenantId, name: v.tipos_manga.name, isActive: true } : null,
         sku: v.sku,
-        costPrice: Number(v.cost_price || 0),
+        costPrice: 0,
         salePrice: Number(v.sale_price || 0),
         minStock: v.min_stock || 0,
         isActive: v.is_active,

@@ -238,20 +238,25 @@ export const salesService = {
   },
 
   /**
-   * Cancela una venta (admin only) y devuelve el stock
+   * Cancela una venta (admin only) y devuelve el stock de forma atómica en BD.
    */
   async cancelSale(
-    tenantId: string,
+    _tenantId: string,
     saleId: string,
-    sellerId: string
+    _sellerId: string
   ): Promise<{ success: boolean; error?: string }> {
-    const { error } = await supabase
-      .from("ventas")
-      .update({ status: "cancelled" })
-      .eq("id", saleId)
-      .eq("tenant_id", tenantId);
+    const { error } = await supabase.rpc("cancel_sale_atomic", {
+      p_sale_id: saleId,
+    });
 
     if (error) {
+      if (error.code === "PGRST202" || error.code === "42883") {
+        return {
+          success: false,
+          error:
+            "Falta aplicar la migración 038_bloque2_integridad_operaciones.sql en Supabase para cancelar ventas con devolución de stock.",
+        };
+      }
       return { success: false, error: error.message };
     }
 

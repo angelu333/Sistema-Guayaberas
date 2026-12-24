@@ -127,8 +127,9 @@ export async function GET() {
       { users: usersWithEmail },
       { headers: { "Cache-Control": "private, no-store" } }
     );
-  } catch (err: any) {
-    return NextResponse.json({ error: err.message }, { status: 500 });
+  } catch (err: unknown) {
+    console.error("[API/ADMIN/USERS] Error en GET:", err);
+    return NextResponse.json({ error: "Error interno al consultar usuarios." }, { status: 500 });
   }
 }
 
@@ -160,6 +161,22 @@ export async function POST(req: NextRequest) {
 
     if (!["admin", "seller", "production", "buyer"].includes(role)) {
       return NextResponse.json({ error: "Rol inválido." }, { status: 400 });
+    }
+
+    if (locationId) {
+      const { data: locRow } = await supabaseAdmin
+        .from("ubicaciones")
+        .select("id")
+        .eq("id", locationId)
+        .eq("tenant_id", tenantId)
+        .maybeSingle();
+
+      if (!locRow) {
+        return NextResponse.json(
+          { error: "La sucursal seleccionada no pertenece a tu empresa." },
+          { status: 400 }
+        );
+      }
     }
 
     // 1. Crear usuario en Supabase Auth
@@ -194,9 +211,10 @@ export async function POST(req: NextRequest) {
 
     if (profileError) {
       // Revertir creación de usuario si falla el perfil
-      await supabaseAdmin.auth.admin.deleteUser(userId);
+      await supabaseAdmin.auth.admin.deleteUser(userId).catch(() => {});
+      console.error("[API/ADMIN/USERS] Error al crear perfil:", profileError);
       return NextResponse.json(
-        { error: `Error al crear perfil: ${profileError.message}` },
+        { error: "No se pudo crear el perfil del usuario." },
         { status: 500 }
       );
     }
@@ -211,8 +229,9 @@ export async function POST(req: NextRequest) {
         locationId,
       },
     });
-  } catch (err: any) {
-    return NextResponse.json({ error: err.message }, { status: 500 });
+  } catch (err: unknown) {
+    console.error("[API/ADMIN/USERS] Error en POST:", err);
+    return NextResponse.json({ error: "Error interno al crear el usuario." }, { status: 500 });
   }
 }
 
@@ -271,7 +290,23 @@ export async function PUT(req: NextRequest) {
       );
     }
 
-    const updates: any = {};
+    if (locationId) {
+      const { data: locRow } = await supabaseAdmin
+        .from("ubicaciones")
+        .select("id")
+        .eq("id", locationId)
+        .eq("tenant_id", tenantId)
+        .maybeSingle();
+
+      if (!locRow) {
+        return NextResponse.json(
+          { error: "La sucursal seleccionada no pertenece a tu empresa." },
+          { status: 400 }
+        );
+      }
+    }
+
+    const updates: Record<string, unknown> = {};
     if (fullName !== undefined) updates.full_name = fullName;
     if (role !== undefined) updates.role = role;
     if (locationId !== undefined) updates.location_id = locationId || null;
@@ -285,7 +320,8 @@ export async function PUT(req: NextRequest) {
         .eq("tenant_id", tenantId);
 
       if (updateError) {
-        return NextResponse.json({ error: updateError.message }, { status: 500 });
+        console.error("[API/ADMIN/USERS] Error al actualizar perfil:", updateError);
+        return NextResponse.json({ error: "No se pudo actualizar el perfil del usuario." }, { status: 500 });
       }
     }
 
@@ -295,13 +331,15 @@ export async function PUT(req: NextRequest) {
         password: password.trim(),
       });
       if (pwdError) {
-        return NextResponse.json({ error: pwdError.message }, { status: 500 });
+        console.error("[API/ADMIN/USERS] Error al actualizar contraseña:", pwdError);
+        return NextResponse.json({ error: "No se pudo actualizar la contraseña." }, { status: 500 });
       }
     }
 
     return NextResponse.json({ success: true });
-  } catch (err: any) {
-    return NextResponse.json({ error: err.message }, { status: 500 });
+  } catch (err: unknown) {
+    console.error("[API/ADMIN/USERS] Error en PUT:", err);
+    return NextResponse.json({ error: "Error interno al actualizar el usuario." }, { status: 500 });
   }
 }
 
@@ -321,7 +359,10 @@ export async function DELETE(req: NextRequest) {
       return NextResponse.json({ error: "Falta userId." }, { status: 400 });
     }
 
-    if (checkoutConfig()?.adminIds?.includes(userId)) {
+    if (
+      Object.hasOwn(getSandboxConfig()?.admins ?? {}, userId) ||
+      checkoutConfig()?.adminIds?.includes(userId)
+    ) {
       return NextResponse.json({ error: "Esta cuenta de pruebas se administra desde el servidor." }, { status: 403 });
     }
 
@@ -346,11 +387,13 @@ export async function DELETE(req: NextRequest) {
     // Eliminar de auth.users (en cascada elimina user_profiles)
     const { error: deleteError } = await supabaseAdmin.auth.admin.deleteUser(userId);
     if (deleteError) {
-      return NextResponse.json({ error: deleteError.message }, { status: 500 });
+      console.error("[API/ADMIN/USERS] Error al eliminar usuario:", deleteError);
+      return NextResponse.json({ error: "No se pudo eliminar la cuenta de usuario." }, { status: 500 });
     }
 
     return NextResponse.json({ success: true });
-  } catch (err: any) {
-    return NextResponse.json({ error: err.message }, { status: 500 });
+  } catch (err: unknown) {
+    console.error("[API/ADMIN/USERS] Error en DELETE:", err);
+    return NextResponse.json({ error: "Error interno al eliminar el usuario." }, { status: 500 });
   }
 }

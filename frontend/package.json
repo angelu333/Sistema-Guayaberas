@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "node scripts/test-quote-agreed-prices.mjs && node --test scripts/test-betel-checkout.mjs scripts/test-mercado-pago-sandbox.mjs scripts/test-fase1-security.mjs scripts/test-fase2-quotes.mjs scripts/test-fase3-hardening.mjs scripts/test-catalog-analytics.mjs"
+    "test": "node scripts/test-quote-agreed-prices.mjs && node --test scripts/test-betel-checkout.mjs scripts/test-mercado-pago-sandbox.mjs scripts/test-fase1-security.mjs scripts/test-fase2-quotes.mjs scripts/test-fase3-hardening.mjs scripts/test-catalog-analytics.mjs scripts/test-bloque1-security.mjs"
   },
   "dependencies": {
     "@hookform/resolvers": "^5.9.1",

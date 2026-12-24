@@ -38,6 +38,20 @@ test("/api/quotes/public ignora unitPrice del cliente y calcula precios reales e
   const supabaseStub = {
     createClient: () => ({
       from: (table) => {
+        if (table === "tenants") {
+          return {
+            select: () => ({
+              eq: () => ({
+                eq: () => ({
+                  maybeSingle: async () => ({
+                    data: { id: TENANT_ID, is_active: true },
+                    error: null,
+                  }),
+                }),
+              }),
+            }),
+          };
+        }
         if (table === "variantes_producto") {
           return {
             select: () => ({
@@ -83,8 +97,12 @@ test("/api/quotes/public ignora unitPrice del cliente y calcula precios reales e
     }),
   };
 
+  const rateLimitMod = loadRoute("../src/lib/security/rate-limit.ts");
+  rateLimitMod.resetRateLimitsForTest();
+
   const { POST } = loadRoute("../src/app/api/quotes/public/route.ts", {
     "@supabase/supabase-js": supabaseStub,
+    "@/lib/security/rate-limit": rateLimitMod,
     "@/lib/push/send-push": {
       sendPushToTenant: async (_tenantId, payload) => {
         pushedPayload = payload;

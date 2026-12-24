@@ -36,8 +36,11 @@ export async function updateSession(request: NextRequest) {
     (c) => (c.name.includes("-auth-token") || c.name.startsWith("sb-")) && c.value && c.value !== "[]" && c.value !== '""'
   );
 
-  // 3. Si no tiene cookie y quiere entrar a una ruta protegida -> /login
+  // 3. Si no tiene cookie y quiere entrar a una ruta protegida -> 401 en /api/* o /login en páginas
   if (!hasAuthCookie && !isAuthRoute) {
+    if (pathname.startsWith("/api/")) {
+      return NextResponse.json({ error: "No autorizado" }, { status: 401 });
+    }
     const url = request.nextUrl.clone();
     url.pathname = "/login";
     return NextResponse.redirect(url);

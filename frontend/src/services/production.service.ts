@@ -293,26 +293,45 @@ export const productionService = {
     nextStage: ProductionStage,
     completedQuantity?: number
   ): Promise<{ success: boolean; error?: string }> {
-    // Si la siguiente etapa es la FINAL ("Terminado"), completar orden e ingresar a inventario
-    if (nextStage.isFinal) {
-      const finalQty = completedQuantity !== undefined ? completedQuantity : order.targetQuantity;
+    const finalQty = nextStage.isFinal
+      ? completedQuantity !== undefined
+        ? completedQuantity
+        : order.targetQuantity
+      : null;
 
-      // 1. Actualizar orden a completed
+    const { error: rpcError } = await supabase.rpc("advance_production_order_atomic", {
+      p_order_id: order.id,
+      p_next_stage_id: nextStage.id,
+      p_completed_quantity: finalQty,
+    });
+
+    if (!rpcError) {
+      return { success: true };
+    }
+
+    if (rpcError.code !== "PGRST202" && rpcError.code !== "42883") {
+      return { success: false, error: rpcError.message };
+    }
+
+    // Fallback únicamente si la base aún no tiene aplicada la migración 038
+    if (nextStage.isFinal) {
+      const fallbackQty = finalQty ?? order.targetQuantity;
+
       const { error: orderErr } = await supabase
         .from("ordenes_produccion")
         .update({
           current_stage_id: nextStage.id,
           status: "completed",
-          completed_quantity: finalQty,
+          completed_quantity: fallbackQty,
           completed_at: new Date().toISOString(),
         })
-        .eq("id", order.id);
+        .eq("id", order.id)
+        .neq("status", "completed");
 
       if (orderErr) {
         return { success: false, error: orderErr.message };
       }
 
-      // 2. Registrar el movimiento oficial de ENTRADA por producción
       let targetLocId = order.targetLocationId;
       if (!targetLocId) {
         const { data: locs } = await supabase
@@ -326,65 +345,20 @@ export const productionService = {
         targetLocId = locs?.[0]?.id || null;
       }
 
-      if (targetLocId && finalQty > 0) {
-        // Insertar movimiento ENTRADA (el trigger de postgres update_stock_on_movement actualiza existencias automaticamente)
-        const { error: movErr } = await supabase.from("movimientos_inventario").insert({
+      if (targetLocId && fallbackQty > 0) {
+        await supabase.from("movimientos_inventario").insert({
           tenant_id: order.tenantId,
           variant_id: order.variantId,
           location_id: targetLocId,
           type: "ENTRADA",
-          quantity: finalQty,
+          quantity: fallbackQty,
           reason: `Entrada por producción terminada ${order.orderNumber}`,
-        });
-
-        if (movErr) {
-          console.error("Error al registrar movimiento de entrada por producción:", movErr);
-          // Fallback manual en existencias si el trigger no estuviera activo
-          const { data: exist } = await supabase
-            .from("existencias")
-            .select("id, quantity")
-            .eq("tenant_id", order.tenantId)
-            .eq("variant_id", order.variantId)
-            .eq("location_id", targetLocId)
-            .maybeSingle();
-
-          if (exist) {
-            await supabase
-              .from("existencias")
-              .update({
-                quantity: (exist.quantity || 0) + finalQty,
-                updated_at: new Date().toISOString(),
-              })
-              .eq("id", exist.id);
-          } else {
-            await supabase.from("existencias").insert({
-              tenant_id: order.tenantId,
-              variant_id: order.variantId,
-              location_id: targetLocId,
-              quantity: finalQty,
-            });
-          }
-        }
-
-        // 3. Registrar evento en la bitacora de auditoria
-        await supabase.from("auditoria").insert({
-          tenant_id: order.tenantId,
-          entity: "INVENTARIO",
-          action: "CREAR",
-          details: `Entrada de inventario por producción terminada (+${finalQty} pzas de ${order.productName} SKU: ${order.sku})`,
-          new_data: {
-            orderNumber: order.orderNumber,
-            quantity: finalQty,
-            variantId: order.variantId,
-            locationId: targetLocId,
-          },
         });
       }
 
       return { success: true };
     }
 
-    // Avanzar etapa intermedia
     const { error } = await supabase
       .from("ordenes_produccion")
       .update({

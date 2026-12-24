@@ -1,9 +1,11 @@
+import { randomInt } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
 import { sendPushToTenant } from "@/lib/push/send-push";
+import { checkRateLimit, getClientIp } from "@/lib/security/rate-limit";
 
-const SUPABASE_URL =
-  process.env.NEXT_PUBLIC_SUPABASE_URL || "";
+const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
 const SERVICE_ROLE_KEY =
   process.env.SUPABASE_SERVICE_ROLE_KEY ||
   process.env.SUPABASE_SERVICE_KEY ||
@@ -28,57 +30,82 @@ function getAdminClient() {
   });
 }
 
-interface PublicQuoteItem {
-  variantId: string;
-  quantity: number;
-  unitPrice: number;
-}
+const publicQuoteSchema = z.object({
+  tenantId: z.string().uuid("tenantId requerido"),
+  clientName: z.string().trim().max(120).optional().nullable(),
+  clientPhone: z.string().trim().max(30).optional().nullable(),
+  notes: z.string().trim().max(500).optional().nullable(),
+  validDays: z.coerce.number().int().min(1).max(90).optional().default(15),
+  items: z
+    .array(
+      z.object({
+        variantId: z.string().uuid("Variante inválida"),
+        quantity: z.coerce.number().int().min(1).max(1000),
+        unitPrice: z.number().optional(),
+      })
+    )
+    .min(1, "La cotización debe incluir al menos un artículo")
+    .max(100, "La cotización excede el máximo de artículos permitidos"),
+});
+
+const QUOTE_MAX_PER_WINDOW = 15;
+const TEN_MINUTES_MS = 10 * 60 * 1000;
 
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json();
-    const {
-      tenantId,
-      clientName,
-      clientPhone,
-      items,
-      notes,
-      validDays = 15,
-    }: {
-      tenantId: string;
-      clientName?: string;
-      clientPhone?: string | null;
-      items: PublicQuoteItem[];
-      notes?: string;
-      validDays?: number;
-    } = body;
-
-    // Validaciones básicas
-    if (!tenantId || typeof tenantId !== "string") {
-      console.error("[API/QUOTES/PUBLIC] tenantId inválido o ausente:", tenantId);
-      return NextResponse.json({ success: false, error: "tenantId requerido" }, { status: 400 });
-    }
-    if (!items || !Array.isArray(items) || items.length === 0) {
-      console.error("[API/QUOTES/PUBLIC] No se incluyeron artículos en la cotización");
-      return NextResponse.json({ success: false, error: "La cotización debe incluir al menos un artículo" }, { status: 400 });
+    const clientIp = getClientIp(req);
+    const limit = checkRateLimit(`public-quote:${clientIp}`, QUOTE_MAX_PER_WINDOW, TEN_MINUTES_MS);
+    if (!limit.allowed) {
+      return NextResponse.json(
+        { success: false, error: "Demasiadas solicitudes de cotización. Intenta nuevamente en unos minutos." },
+        { status: 429, headers: { "Retry-After": String(limit.retryAfterSec) } }
+      );
     }
 
+    const rawBody = await req.json().catch(() => null);
+    const parsed = publicQuoteSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: parsed.error.issues[0]?.message || "Datos de cotización inválidos.",
+        },
+        { status: 400 }
+      );
+    }
+
+    const { tenantId, clientName, clientPhone, items, notes, validDays } = parsed.data;
     const supabaseAdmin = getAdminClient();
 
-    // Generar número de cotización único (COT-YYYYMMDD-XXXX)
-    const todayStr = new Date().toISOString().slice(0, 10).replace(/-/g, "");
-    const randomSuffix = Math.floor(1000 + Math.random() * 9000);
-    const quoteNumber = `COT-${todayStr}-${randomSuffix}`;
+    // Verificar que la empresa esté activa antes de cotizar o disparar notificaciones
+    const { data: tenantRow, error: tenantErr } = await supabaseAdmin
+      .from("tenants")
+      .select("id, is_active")
+      .eq("id", tenantId)
+      .eq("is_active", true)
+      .maybeSingle();
 
-    const validItems = items.filter(
-      (item) => typeof item.variantId === "string" && item.variantId.trim() !== ""
-    );
-    if (validItems.length === 0) {
-      return NextResponse.json({ success: false, error: "Las variantes seleccionadas no son válidas" }, { status: 400 });
+    if (tenantErr) {
+      console.error("[API/QUOTES/PUBLIC] Error verificando empresa:", tenantErr);
+      return NextResponse.json(
+        { success: false, error: "No se pudo verificar la tienda." },
+        { status: 500 }
+      );
+    }
+    if (!tenantRow) {
+      return NextResponse.json(
+        { success: false, error: "La tienda no está disponible." },
+        { status: 404 }
+      );
     }
 
+    // Generar número de cotización único (COT-YYYYMMDD-XXXXXX)
+    const todayStr = new Date().toISOString().slice(0, 10).replace(/-/g, "");
+    const randomSuffix = randomInt(100000, 999999);
+    const quoteNumber = `COT-${todayStr}-${randomSuffix}`;
+
     // Consultar precios reales en el servidor (nunca confiar en unitPrice del cliente).
-    const variantIds = [...new Set(validItems.map((i) => i.variantId))];
+    const variantIds = [...new Set(items.map((i) => i.variantId))];
     const { data: variantRows, error: variantErr } = await supabaseAdmin
       .from("variantes_producto")
       .select("id, sale_price, is_active, productos!inner(is_active, tenant_id)")
@@ -86,11 +113,19 @@ export async function POST(req: NextRequest) {
       .in("id", variantIds);
 
     if (variantErr) {
-      return NextResponse.json({ success: false, error: "No se pudieron verificar los precios." }, { status: 500 });
+      return NextResponse.json(
+        { success: false, error: "No se pudieron verificar los precios." },
+        { status: 500 }
+      );
     }
 
     const priceByVariant = new Map<string, number>();
-    for (const row of (variantRows || []) as any[]) {
+    for (const row of (variantRows || []) as Array<{
+      id: string;
+      sale_price: number | string | null;
+      is_active: boolean;
+      productos: { is_active: boolean; tenant_id: string } | Array<{ is_active: boolean; tenant_id: string }>;
+    }>) {
       const prod = Array.isArray(row.productos) ? row.productos[0] : row.productos;
       if (row.is_active && prod?.is_active && prod?.tenant_id === tenantId) {
         priceByVariant.set(row.id, Number(row.sale_price || 0));
@@ -100,7 +135,7 @@ export async function POST(req: NextRequest) {
     let totalPieces = 0;
     let rawSubtotal = 0;
     const detailRows = [];
-    for (const item of validItems) {
+    for (const item of items) {
       const serverPrice = priceByVariant.get(item.variantId);
       if (serverPrice === undefined || serverPrice <= 0) {
         return NextResponse.json(
@@ -108,10 +143,7 @@ export async function POST(req: NextRequest) {
           { status: 400 }
         );
       }
-      const q = Math.floor(Number(item.quantity));
-      if (!Number.isFinite(q) || q < 1 || q > 1000) {
-        return NextResponse.json({ success: false, error: "Cantidad inválida en la cotización." }, { status: 400 });
-      }
+      const q = item.quantity;
       totalPieces += q;
       const lineSubtotal = Math.round(q * serverPrice * 100) / 100;
       rawSubtotal += lineSubtotal;
@@ -140,7 +172,7 @@ export async function POST(req: NextRequest) {
         subtotal: rawSubtotal,
         discount_amount: 0,
         total_amount: rawSubtotal,
-        valid_days: validDays || 15,
+        valid_days: validDays,
         notes: notes?.trim() || "Cotización registrada automáticamente desde el Catálogo Digital Público",
         created_by: null,
       })
@@ -150,7 +182,7 @@ export async function POST(req: NextRequest) {
     if (quoteErr || !quote) {
       console.error("[API/QUOTES/PUBLIC] Error al insertar en cotizaciones:", quoteErr);
       return NextResponse.json(
-        { success: false, error: quoteErr?.message || "Error al crear la cotización" },
+        { success: false, error: "Error al crear la cotización." },
         { status: 500 }
       );
     }
@@ -191,10 +223,10 @@ export async function POST(req: NextRequest) {
       quoteId: quote.id,
       quoteNumber,
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("[API/QUOTES/PUBLIC] Error crítico en POST:", error);
     return NextResponse.json(
-      { success: false, error: error?.message || "Error interno del servidor" },
+      { success: false, error: "Error interno del servidor" },
       { status: 500 }
     );
   }

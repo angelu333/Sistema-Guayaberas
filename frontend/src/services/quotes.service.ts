@@ -609,6 +609,26 @@ export const quotesService = {
     quoteId: string,
     sellerId?: string
   ): Promise<{ success: boolean; ticketNumber?: string; error?: string }> {
+    const { data: rpcData, error: rpcError } = await supabase.rpc(
+      "convert_quote_to_sale_atomic",
+      {
+        p_quote_id: quoteId,
+      }
+    );
+
+    if (!rpcError && rpcData) {
+      const result = rpcData as { ticketNumber?: string };
+      return {
+        success: true,
+        ticketNumber: result.ticketNumber,
+      };
+    }
+
+    if (rpcError && rpcError.code !== "PGRST202" && rpcError.code !== "42883") {
+      return { success: false, error: rpcError.message };
+    }
+
+    // Fallback únicamente si la base aún no tiene aplicada la migración 038
     const quote = await this.getQuoteById(quoteId);
     if (!quote) return { success: false, error: "Cotización no encontrada." };
     if (quote.status === "converted") {
