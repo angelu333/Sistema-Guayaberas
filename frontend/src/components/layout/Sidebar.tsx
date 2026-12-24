@@ -98,10 +98,7 @@ export function Sidebar({ isMobileOpen = false, onCloseMobile }: SidebarProps) {
   const { tenant } = useTenantStore();
   const userRole = session?.role || "seller";
 
-  const tenantSlug =
-    tenant?.slug ||
-    session?.companyName?.toLowerCase().replace(/\s+/g, "-") ||
-    "guayabera-test";
+  const tenantSlug = tenant?.slug || session?.tenantSlug || "";
 
   const filteredNavItems = navItems.filter(
     (item) => !item.roles || item.roles.includes(userRole)
@@ -137,7 +134,9 @@ export function Sidebar({ isMobileOpen = false, onCloseMobile }: SidebarProps) {
           </div>
           {onCloseMobile && (
             <button
+              type="button"
               onClick={onCloseMobile}
+              aria-label="Cerrar menú"
               className="lg:hidden p-1.5 text-[#8FA393] hover:text-white rounded-lg hover:bg-[#323F38] transition-colors"
             >
               <X className="w-5 h-5" />
@@ -148,7 +147,12 @@ export function Sidebar({ isMobileOpen = false, onCloseMobile }: SidebarProps) {
         {/* Navegación Principal Confortable */}
         <nav className="p-3 space-y-1.5 overflow-y-auto max-h-[calc(100vh-220px)]">
           {filteredNavItems.map((item) => {
-            const targetHref = item.href === "/catalogo" ? `/catalogo/${tenantSlug}` : item.href;
+            const targetHref =
+              item.href === "/catalogo"
+                ? tenantSlug
+                  ? `/catalogo/${encodeURIComponent(tenantSlug)}`
+                  : "/catalogo"
+                : item.href;
             const isActive =
               pathname === targetHref || (item.href !== "/" && pathname.startsWith(`${item.href}`));
 

@@ -58,14 +58,6 @@
       "purpose": "maskable any"
     }
   ],
-  "screenshots": [
-    {
-      "src": "/screenshots/dashboard.png",
-      "sizes": "1280x720",
-      "type": "image/png",
-      "label": "Dashboard de Ventas e Inventario"
-    }
-  ],
   "categories": ["business", "productivity"],
   "shortcuts": [
     {

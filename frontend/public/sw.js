@@ -6,8 +6,8 @@
 // v2: deja de guardar respuestas de /api/ y elimina la cache anterior.
 const CACHE_NAME = "guayabera-manager-v2";
 
-// Archivos esenciales para funcionamiento offline básico
-const OFFLINE_ASSETS = ["/", "/dashboard", "/offline.html"];
+// Archivos esenciales públicos para funcionamiento offline básico
+const OFFLINE_ASSETS = ["/offline.html", "/manifest.json"];
 
 // ================================================================
 // INSTALACIÓN: Pre-cachear archivos clave
@@ -101,7 +101,7 @@ self.addEventListener("push", (event) => {
     try {
       const payload = event.data.json();
       data = { ...data, ...payload };
-    } catch (e) {
+    } catch {
       data.body = event.data.text();
     }
   }
@@ -164,6 +164,10 @@ self.addEventListener("notificationclick", (event) => {
 // PUSHSUBSCRIPTIONCHANGE: Renovar suscripción expirada
 // ================================================================
 self.addEventListener("pushsubscriptionchange", (event) => {
+  if (!self.VAPID_PUBLIC_KEY) {
+    console.warn("[SW] VAPID_PUBLIC_KEY no definida; se omite la renovación automática.");
+    return;
+  }
   console.log("[SW] Suscripción push expirada, renovando...");
   event.waitUntil(
     self.registration.pushManager

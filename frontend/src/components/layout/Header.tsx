@@ -1,7 +1,8 @@
 "use client";
 
+import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { Search, LogOut, ExternalLink, Shirt } from "lucide-react";
+import { LogOut, ExternalLink } from "lucide-react";
 
 import { Button } from "@/components/ui";
 import { authService } from "@/services/auth.service";
@@ -18,13 +19,11 @@ export function Header({ title, subtitle }: HeaderProps) {
   const session = useAuthStore((state) => state.session);
   const logout = useAuthStore((state) => state.logout);
   const tenant = useTenantStore((state) => state.tenant);
+  const [logoFailed, setLogoFailed] = useState(false);
 
-  const tenantSlug =
-    tenant?.slug ||
-    session?.companyName?.toLowerCase().replace(/\s+/g, "-") ||
-    "guayabera-test";
-
-  const companyName = tenant?.name || session?.companyName || "Guayaberas Ábito & Montejo";
+  const tenantSlug = tenant?.slug || session?.tenantSlug || "";
+  const catalogHref = tenantSlug ? `/catalogo/${encodeURIComponent(tenantSlug)}` : "/catalogo";
+  const companyName = tenant?.name || session?.companyName || "Guayabera Manager";
 
   const handleLogout = async () => {
     try {
@@ -52,10 +51,11 @@ export function Header({ title, subtitle }: HeaderProps) {
 
       {/* 2. CENTRO: Logo de la Empresa Destacado */}
       <div className="flex items-center justify-center shrink-0 px-3 py-1">
-        {tenant?.logoUrl ? (
+        {tenant?.logoUrl && !logoFailed ? (
           <img
             src={tenant.logoUrl}
             alt={companyName}
+            onError={() => setLogoFailed(true)}
             className="h-14 sm:h-16 md:h-20 max-w-[260px] sm:max-w-[340px] object-contain drop-shadow-sm transition-transform hover:scale-103"
           />
         ) : (
@@ -77,19 +77,9 @@ export function Header({ title, subtitle }: HeaderProps) {
 
       {/* 3. Derecha: Acciones del Header */}
       <div className="flex items-center justify-end gap-2 sm:gap-3 flex-1">
-        {/* Buscador global */}
-        <div className="relative hidden xl:block w-56">
-          <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#9DAAA2]" />
-          <input
-            type="text"
-            placeholder="Buscar SKU, cliente..."
-            className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-[#DDD9D0] bg-[#F8F6F1] text-xs text-[#26302B] placeholder:text-[#9DAAA2] focus:outline-none focus:ring-2 focus:ring-[#556B5D]/30 focus:border-[#556B5D]"
-          />
-        </div>
-
         {/* Ver Catálogo Público */}
         <a
-          href={`/catalogo/${tenantSlug}`}
+          href={catalogHref}
           target="_blank"
           rel="noopener noreferrer"
           className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#8FA393] text-xs font-semibold text-[#556B5D] bg-white hover:bg-[#EBF0EC] transition-all shadow-xs"
