@@ -33,6 +33,8 @@ export interface TenantSettings {
   allowNegativeStock: boolean;
   ticketHeader: string | null;
   ticketFooter: string | null;
+  gaMeasurementId?: string | null;
+  metaPixelId?: string | null;
 }
 
 export interface UserProfile {

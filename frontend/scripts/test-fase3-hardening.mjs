@@ -60,11 +60,13 @@ test("/api/public-catalog sanea slug antes de consultar Supabase (sin inyección
     }),
   };
 
+  const validationMod = loadRoute("../src/lib/analytics/validation.ts");
   const { GET } = loadRoute("../src/app/api/public-catalog/route.ts", {
     "@supabase/supabase-js": supabaseStub,
     "@/lib/mercado-pago/storefront": {
       checkoutTargetForTenant: () => null,
     },
+    "@/lib/analytics/validation": validationMod,
   });
 
   // Intento de inyección PostgREST con comas, paréntesis y puntos

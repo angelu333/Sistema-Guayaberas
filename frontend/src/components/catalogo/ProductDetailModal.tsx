@@ -23,6 +23,7 @@ import { formatWhatsAppPhone } from "@/lib/utils/formatters";
 import { ImageZoomModal } from "@/components/catalogo/ImageZoomModal";
 import { PublicCheckout } from "@/components/catalogo/PublicCheckout";
 import { AVARIS_TENANT_ID, MAX_CHECKOUT_ITEM_QUANTITY } from "@/lib/mercado-pago/storefront";
+import { trackCatalogEvent } from "@/lib/analytics/catalog-analytics";
 
 interface ProductDetailModalProps {
   isOpen: boolean;
@@ -213,6 +214,13 @@ export function ProductDetailModal({
 
   const handleAddToCartClick = () => {
     if (!onAddToCart || !selectedItem || isOutOfStock || addedSuccess) return;
+    trackCatalogEvent("add_to_cart", {
+      tenantId: tenantId || "",
+      productId: product.productId,
+      productName: product.name,
+      quantity,
+      unitPrice: finalPrice,
+    });
     onAddToCart(selectedItem);
     setAddedSuccess(true);
     setTimeout(() => {
@@ -228,6 +236,12 @@ export function ProductDetailModal({
       alert("No hay número de WhatsApp registrado.");
       return;
     }
+    trackCatalogEvent("whatsapp_click", {
+      tenantId: tenantId || "",
+      productId: product.productId,
+      productName: product.name,
+      quantity,
+    });
     const totalAmount = (finalPrice * quantity).toLocaleString("es-MX", { style: "currency", currency: "MXN" });
     const message =
       `¡Hola ${tenantName}! Me interesa adquirir lo siguiente:\n\n` +

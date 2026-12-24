@@ -2,7 +2,7 @@
 
 import { LastOrderLink, useCheckoutPilot } from "@/components/catalogo/PublicCheckout";
 
-import { useEffect, useState, useCallback, useMemo, use } from "react";
+import { useEffect, useState, useCallback, useMemo, useRef, use } from "react";
 import { useSearchParams, useRouter, usePathname } from "next/navigation";
 import Link from "next/link";
 import {
@@ -35,6 +35,8 @@ import {
 import type { ProductVariant } from "@/types/domain.types";
 import { ProductDetailModal } from "@/components/catalogo/ProductDetailModal";
 import { PublicCartDrawer, type PublicCartItem } from "@/components/catalogo/PublicCartDrawer";
+import { CookieConsentAndAnalytics } from "@/components/catalogo/CookieConsentAndAnalytics";
+import { openCookieSettings, trackCatalogEvent } from "@/lib/analytics/catalog-analytics";
 import { Suspense } from "react";
 
 function publicCatalogShareUrl() {
@@ -80,6 +82,7 @@ function PublicCatalogContent({ slug }: { slug: string }) {
   const [cartItems, setCartItems] = useState<PublicCartItem[]>([]);
   const [searchText, setSearchText] = useState("");
   const [visibleCount, setVisibleCount] = useState(16);
+  const trackedTenantViewRef = useRef<string | null>(null);
 
   const selectedModelo = searchParams.get("modelo") || "";
   const selectedManga = searchParams.get("manga") || "";
@@ -141,6 +144,16 @@ function PublicCatalogContent({ slug }: { slug: string }) {
   }, [slug, selectedModelo, selectedManga, selectedTalla, selectedColor]);
 
   useEffect(() => { loadData(); }, [loadData]);
+
+  useEffect(() => {
+    if (tenantInfo?.id && trackedTenantViewRef.current !== tenantInfo.id) {
+      trackedTenantViewRef.current = tenantInfo.id;
+      trackCatalogEvent("catalog_view", {
+        slug: tenantInfo.slug,
+        tenantId: tenantInfo.id,
+      });
+    }
+  }, [tenantInfo?.id, tenantInfo?.slug]);
 
   useEffect(() => {
     const handleScroll = () => setScrolled(window.scrollY > 20);
@@ -545,7 +558,14 @@ function PublicCatalogContent({ slug }: { slug: string }) {
                 return (
                   <div
                     key={p.cardKey ?? p.productId}
-                    onClick={() => setSelectedProductForModal(p)}
+                    onClick={() => {
+                      trackCatalogEvent("product_view", {
+                        slug,
+                        productId: p.productId,
+                        productName: p.name,
+                      });
+                      setSelectedProductForModal(p);
+                    }}
                     className="group cursor-pointer rounded-2xl overflow-hidden flex flex-col bg-white border border-[#E4DDD1] hover:border-[#556B5D] hover:shadow-lg transition-all"
                   >
                     {/* Fotografía — Ratio 3:4 con Lazy Loading */}
@@ -779,12 +799,33 @@ function PublicCatalogContent({ slug }: { slug: string }) {
             </div>
           </div>
 
-          {/* Calidad */}
+          {/* Calidad y Legales */}
           <div>
-            <h4 className="font-bold uppercase tracking-wider mb-2 text-[#C49A5A]">Garantía de Calidad</h4>
+            <h4 className="font-bold uppercase tracking-wider mb-2 text-[#C49A5A]">Garantía y Privacidad</h4>
             <p className="text-[#8FA393] leading-relaxed">
               Bordado artesanal a mano · Talla exacta · Envíos a todo México
             </p>
+            <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px]">
+              <Link
+                href={`/catalogo/${encodeURIComponent(slug)}/privacidad`}
+                className="text-[#E7E3DA] hover:text-[#C49A5A] underline underline-offset-2 transition-colors"
+              >
+                Aviso de Privacidad
+              </Link>
+              <Link
+                href={`/catalogo/${encodeURIComponent(slug)}/terminos`}
+                className="text-[#E7E3DA] hover:text-[#C49A5A] underline underline-offset-2 transition-colors"
+              >
+                Términos y Condiciones
+              </Link>
+              <button
+                type="button"
+                onClick={openCookieSettings}
+                className="text-[#8FA393] hover:text-[#C49A5A] underline underline-offset-2 transition-colors cursor-pointer"
+              >
+                Configurar cookies
+              </button>
+            </div>
           </div>
         </div>
 
@@ -792,6 +833,12 @@ function PublicCatalogContent({ slug }: { slug: string }) {
           © {new Date().getFullYear()} {tenantInfo?.name || "Guayabera Manager"} · Powered by <span className="text-[#C49A5A] font-semibold">Guayabera Manager</span>
         </div>
       </footer>
+
+      <CookieConsentAndAnalytics
+        slug={slug}
+        gaMeasurementId={tenantInfo?.gaMeasurementId}
+        metaPixelId={tenantInfo?.metaPixelId}
+      />
 
       {/* Modal de Detalle con botón Agregar a la lista */}
       <ProductDetailModal

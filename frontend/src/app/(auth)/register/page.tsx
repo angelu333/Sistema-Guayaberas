@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { useState } from "react";
 import Link from "next/link";
@@ -200,7 +200,19 @@ export default function RegisterPage() {
           </div>
         </div>
 
-        <div className="pt-3">
+        <p className="text-[11px] text-[#6B7A71] leading-relaxed">
+          Al crear tu cuenta aceptas nuestros{" "}
+          <Link href="/terminos" className="text-[#556B5D] font-semibold hover:underline">
+            Términos y Condiciones
+          </Link>{" "}
+          y nuestro{" "}
+          <Link href="/privacidad" className="text-[#556B5D] font-semibold hover:underline">
+            Aviso de Privacidad
+          </Link>
+          .
+        </p>
+
+        <div className="pt-1">
           <Button
             type="submit"
             fullWidth

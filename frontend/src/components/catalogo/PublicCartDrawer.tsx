@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { formatWhatsAppPhone } from "@/lib/utils/formatters";
 import { PublicCheckout } from "./PublicCheckout";
+import { trackCatalogEvent } from "@/lib/analytics/catalog-analytics";
 
 
 export interface PublicCartItem {
@@ -130,6 +131,12 @@ export function PublicCartDrawer({
       `¿Tienen disponibilidad para entrega o envío?`;
 
     setSending(false);
+
+    trackCatalogEvent("cart_whatsapp_submit", {
+      tenantId,
+      totalPieces,
+      totalAmount,
+    });
 
     const cleanPhone = formatWhatsAppPhone(phone);
     window.open(

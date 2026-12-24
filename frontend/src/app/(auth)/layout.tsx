@@ -1,4 +1,6 @@
-﻿import type { Metadata } from "next";
+import type { Metadata } from "next";
+import Link from "next/link";
+import { PLATFORM_LEGAL } from "@/lib/legal/platform-legal";
 
 export const metadata: Metadata = {
   title: "Acceso — Guayabera Manager",
@@ -32,8 +34,19 @@ export default function AuthLayout({
         {children}
       </main>
 
-      <footer className="w-full max-w-6xl mx-auto text-center py-4 text-xs text-[#6B7A71]">
-        Guayabera Manager v1.0 &mdash; Plataforma de Gestión Multi-tenant
+      <footer className="w-full max-w-6xl mx-auto text-center py-4 text-xs text-[#6B7A71] space-y-1.5">
+        <div className="flex items-center justify-center gap-4">
+          <Link href="/privacidad" className="hover:text-[#26302B] hover:underline">
+            Aviso de Privacidad
+          </Link>
+          <span aria-hidden="true">·</span>
+          <Link href="/terminos" className="hover:text-[#26302B] hover:underline">
+            Términos y Condiciones
+          </Link>
+        </div>
+        <p>
+          {PLATFORM_LEGAL.productName} &mdash; Operado por {PLATFORM_LEGAL.companyName}
+        </p>
       </footer>
     </div>
   );

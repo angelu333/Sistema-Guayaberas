@@ -1,5 +1,6 @@
 import { createClient } from "@/lib/supabase/client";
 import type { Tenant, TenantSettings } from "@/types/domain.types";
+import { sanitizeGaMeasurementId, sanitizeMetaPixelId } from "@/lib/analytics/validation";
 
 const supabase = createClient();
 
@@ -15,6 +16,8 @@ export interface UpdateTenantDTO {
   ticketHeader?: string | null;
   ticketFooter?: string | null;
   bannerText?: string | null;
+  gaMeasurementId?: string | null;
+  metaPixelId?: string | null;
 }
 
 export const settingsService = {
@@ -62,6 +65,8 @@ export const settingsService = {
           allowNegativeStock: settingsData.allow_negative_stock,
           ticketHeader: settingsData.ticket_header,
           ticketFooter: settingsData.ticket_footer,
+          gaMeasurementId: settingsData.ga_measurement_id ?? null,
+          metaPixelId: settingsData.meta_pixel_id ?? null,
         }
       : null;
 
@@ -90,29 +95,68 @@ export const settingsService = {
       throw new Error(`Error al actualizar datos de la empresa: ${tenantErr.message}`);
     }
 
-    // Actualizar o crear configuración de tickets / eslogan
+    // Actualizar o crear configuración de tickets / eslogan / analítica
     const bannerVal = dto.bannerText !== undefined ? dto.bannerText : dto.ticketHeader;
-    if (dto.ticketFooter !== undefined || bannerVal !== undefined) {
+    if (
+      dto.ticketFooter !== undefined ||
+      bannerVal !== undefined ||
+      dto.gaMeasurementId !== undefined ||
+      dto.metaPixelId !== undefined
+    ) {
       const { data: existing } = await supabase
         .from("tenant_settings")
         .select("id")
         .eq("tenant_id", tenantId)
         .single();
 
-      const updateData: any = {};
+      const updateData: Record<string, string | null> = {};
       if (dto.ticketFooter !== undefined) updateData.ticket_footer = dto.ticketFooter?.trim() || null;
       if (bannerVal !== undefined) updateData.ticket_header = bannerVal?.trim() || null;
 
+      if (dto.gaMeasurementId !== undefined) {
+        const rawGa = dto.gaMeasurementId?.trim() || "";
+        if (rawGa) {
+          const cleanGa = sanitizeGaMeasurementId(rawGa);
+          if (!cleanGa) {
+            throw new Error("El ID de Google Analytics 4 debe tener el formato G-XXXXXXXXXX.");
+          }
+          updateData.ga_measurement_id = cleanGa;
+        } else {
+          updateData.ga_measurement_id = null;
+        }
+      }
+
+      if (dto.metaPixelId !== undefined) {
+        const rawPixel = dto.metaPixelId?.trim() || "";
+        if (rawPixel) {
+          const cleanPixel = sanitizeMetaPixelId(rawPixel);
+          if (!cleanPixel) {
+            throw new Error("El ID de Meta Pixel debe contener únicamente entre 10 y 20 dígitos.");
+          }
+          updateData.meta_pixel_id = cleanPixel;
+        } else {
+          updateData.meta_pixel_id = null;
+        }
+      }
+
       if (existing) {
-        await supabase
+        const { error: settingsErr } = await supabase
           .from("tenant_settings")
           .update(updateData)
           .eq("tenant_id", tenantId);
+
+        if (settingsErr) {
+          throw new Error(`Error al actualizar configuración de la tienda: ${settingsErr.message}`);
+        }
       } else {
-        await supabase.from("tenant_settings").insert({
+        const { error: insertErr } = await supabase.from("tenant_settings").insert({
           tenant_id: tenantId,
           ...updateData,
         });
+
+        if (insertErr) {
+          throw new Error(`Error al guardar configuración de la tienda: ${insertErr.message}`);
+        }
       }
     }
   },

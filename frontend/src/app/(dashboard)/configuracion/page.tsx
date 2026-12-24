@@ -16,6 +16,7 @@ import {
   Shield,
   Sparkles,
   Bell,
+  BarChart3,
 } from "lucide-react";
 import { Header } from "@/components/layout/Header";
 import { Card, Button, Input } from "@/components/ui";
@@ -47,6 +48,8 @@ export default function SettingsPage() {
   const [logoUrl, setLogoUrl] = useState<string | null>(null);
   const [ticketFooter, setTicketFooter] = useState("");
   const [bannerText, setBannerText] = useState("");
+  const [gaMeasurementId, setGaMeasurementId] = useState("");
+  const [metaPixelId, setMetaPixelId] = useState("");
 
   const [savingCompany, setSavingCompany] = useState(false);
   const [companySuccess, setCompanySuccess] = useState(false);
@@ -85,6 +88,8 @@ export default function SettingsPage() {
         setLogoUrl(t.logoUrl || null);
         setTicketFooter(s?.ticketFooter || "");
         setBannerText(s?.ticketHeader || "");
+        setGaMeasurementId(s?.gaMeasurementId || "");
+        setMetaPixelId(s?.metaPixelId || "");
 
         if (session?.fullName) {
           setFullName(session.fullName);
@@ -121,6 +126,8 @@ export default function SettingsPage() {
         logoUrl,
         ticketFooter,
         bannerText,
+        gaMeasurementId: gaMeasurementId.trim() || null,
+        metaPixelId: metaPixelId.trim() || null,
       };
 
       await settingsService.updateTenantProfile(tenantId, payload);
@@ -394,6 +401,43 @@ export default function SettingsPage() {
                       value={ticketFooter}
                       onChange={(e) => setTicketFooter(e.target.value)}
                       className="w-full rounded-xl border border-[#DDD9D0] bg-white px-3 py-2 text-xs text-[#26302B] focus:outline-none focus:ring-2 focus:ring-[#556B5D]/30"
+                    />
+                  </div>
+                </Card>
+
+                {/* 3. Medición, Cookies y Analítica del Catálogo */}
+                <Card padding="md" className="space-y-4">
+                  <div className="border-b border-[#DDD9D0] pb-2 flex items-center justify-between gap-2">
+                    <h3 className="text-sm font-bold text-[#26302B] font-[Outfit] flex items-center gap-2">
+                      <BarChart3 className="w-4 h-4 text-[#556B5D]" />
+                      Medición y Analítica del Catálogo (Opcional)
+                    </h3>
+                    <span className="text-[10px] font-semibold text-[#556B5D] bg-[#EBF0EC] px-2 py-0.5 rounded-md">
+                      Con banner de cookies
+                    </span>
+                  </div>
+
+                  <p className="text-xs text-[#6B7A71] leading-relaxed">
+                    Conecta tu propia cuenta de Google Analytics 4 o Meta Pixel para medir visitas,
+                    modelos más vistos y clics hacia WhatsApp en tu catálogo público. Estos
+                    scripts solo se activan cuando el visitante acepta las cookies en el catálogo.
+                  </p>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <Input
+                      label="ID de Google Analytics 4 (opcional)"
+                      placeholder="Ej: G-XXXXXXXXXX"
+                      value={gaMeasurementId}
+                      onChange={(e) => setGaMeasurementId(e.target.value)}
+                      hint="Formato G- seguido de letras y números."
+                    />
+
+                    <Input
+                      label="ID de Meta Pixel (opcional)"
+                      placeholder="Ej: 123456789012345"
+                      value={metaPixelId}
+                      onChange={(e) => setMetaPixelId(e.target.value)}
+                      hint="Solo el número identificador de tu píxel de Facebook/Instagram."
                     />
                   </div>
                 </Card>

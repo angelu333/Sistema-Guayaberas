@@ -1,6 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { NextRequest, NextResponse } from "next/server";
 import { checkoutTargetForTenant } from "@/lib/mercado-pago/storefront";
+import { sanitizeGaMeasurementId, sanitizeMetaPixelId } from "@/lib/analytics/validation";
 
 const supabaseAdmin = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -33,7 +34,7 @@ export async function GET(req: NextRequest) {
       // 1. Búsqueda por slug
       const { data: tData } = await supabaseAdmin
         .from("tenants")
-        .select("id, name, slug, phone, email, address, logo_url, whatsapp, is_active, tenant_settings(ticket_header)")
+        .select("id, name, slug, rfc, phone, email, address, logo_url, whatsapp, is_active, tenant_settings(*)")
         .in("slug", slugCandidates)
         .eq("is_active", true)
         .limit(1)
@@ -46,7 +47,7 @@ export async function GET(req: NextRequest) {
         const searchName = cleanSlugWithoutPrefix.replace(/-/g, " ").replace(/&/g, "").trim();
         const { data: fallbackData } = await supabaseAdmin
           .from("tenants")
-          .select("id, name, slug, phone, email, address, logo_url, whatsapp, is_active, tenant_settings(ticket_header)")
+          .select("id, name, slug, rfc, phone, email, address, logo_url, whatsapp, is_active, tenant_settings(*)")
           .ilike("name", `%${searchName}%`)
           .neq("slug", "betel-pruebas")
           .eq("is_active", true)
@@ -252,20 +253,24 @@ export async function GET(req: NextRequest) {
       mangas: (sleevesRes.data || []).map((sl: any) => ({ id: sl.id, name: sl.name })),
     };
 
-    const banner = Array.isArray(tenantData?.tenant_settings)
-      ? tenantData.tenant_settings[0]?.ticket_header
-      : tenantData?.tenant_settings?.ticket_header;
+    const resolvedSettings = Array.isArray(tenantData?.tenant_settings)
+      ? tenantData.tenant_settings[0]
+      : tenantData?.tenant_settings;
+    const banner = resolvedSettings?.ticket_header;
 
     const tenantInfo = tenantData ? {
       id: tenantData.id,
       name: tenantData.name,
       slug: tenantData.slug,
+      rfc: tenantData.rfc || null,
       phone: tenantData.phone || null,
       email: tenantData.email || null,
       address: tenantData.address || null,
       logoUrl: tenantData.logo_url || null,
       whatsapp: tenantData.whatsapp || tenantData.phone || null,
       bannerText: banner || null,
+      gaMeasurementId: sanitizeGaMeasurementId(resolvedSettings?.ga_measurement_id),
+      metaPixelId: sanitizeMetaPixelId(resolvedSettings?.meta_pixel_id),
     } : null;
 
     return NextResponse.json({

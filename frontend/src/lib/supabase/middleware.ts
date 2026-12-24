@@ -6,6 +6,8 @@ export async function updateSession(request: NextRequest) {
 
   // 1. Rutas públicas que NO requieren autenticación
   const isPublicRoute =
+    pathname === "/privacidad" ||
+    pathname === "/terminos" ||
     pathname.startsWith("/catalogo") ||
     pathname.startsWith("/cotizacion") ||
     pathname.startsWith("/api/public-catalog") ||

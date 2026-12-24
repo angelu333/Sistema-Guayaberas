@@ -1,5 +1,6 @@
 import { createClient } from "@/lib/supabase/client";
 import type { ProductVariant, Tenant } from "@/types/domain.types";
+import { sanitizeGaMeasurementId, sanitizeMetaPixelId } from "@/lib/analytics/validation";
 
 const supabase = createClient();
 
@@ -7,12 +8,15 @@ export interface PublicTenantInfo {
   id: string;
   name: string;
   slug: string;
+  rfc?: string | null;
   phone: string | null;
   email: string | null;
   address: string | null;
   logoUrl: string | null;
   whatsapp: string | null;
   bannerText?: string | null;
+  gaMeasurementId?: string | null;
+  metaPixelId?: string | null;
 }
 
 export interface PublicFilterOptions {
@@ -109,7 +113,7 @@ export const publicCatalogService = {
     // 1. Búsqueda exacta por slug
     let { data } = await supabase
       .from("tenants")
-      .select("id, name, slug, phone, email, address, logo_url, whatsapp, is_active, tenant_settings(ticket_header)")
+      .select("id, name, slug, rfc, phone, email, address, logo_url, whatsapp, is_active, tenant_settings(*)")
       .or(`slug.eq.${rawSlug},slug.eq.${cleanSlugWithoutPrefix}`)
       .eq("is_active", true)
       .maybeSingle();
@@ -119,7 +123,7 @@ export const publicCatalogService = {
       const searchName = cleanSlugWithoutPrefix.replace(/-/g, " ").replace(/&/g, "").trim();
       const { data: fallbackData } = await supabase
         .from("tenants")
-        .select("id, name, slug, phone, email, address, logo_url, whatsapp, is_active, tenant_settings(ticket_header)")
+        .select("id, name, slug, rfc, phone, email, address, logo_url, whatsapp, is_active, tenant_settings(*)")
         .ilike("name", `%${searchName}%`)
         .neq("slug", "betel-pruebas")
         .eq("is_active", true)
@@ -134,20 +138,22 @@ export const publicCatalogService = {
     }
 
     const settingsData = (data as any).tenant_settings;
-    const bannerText = Array.isArray(settingsData)
-      ? settingsData[0]?.ticket_header
-      : settingsData?.ticket_header;
+    const resolvedSettings = Array.isArray(settingsData) ? settingsData[0] : settingsData;
+    const bannerText = resolvedSettings?.ticket_header;
 
     return {
       id: data.id,
       name: data.name,
       slug: data.slug,
+      rfc: (data as any).rfc || null,
       phone: data.phone || null,
       email: data.email || null,
       address: data.address || null,
       logoUrl: data.logo_url || null,
       whatsapp: data.whatsapp || data.phone || null,
       bannerText: bannerText || null,
+      gaMeasurementId: sanitizeGaMeasurementId(resolvedSettings?.ga_measurement_id),
+      metaPixelId: sanitizeMetaPixelId(resolvedSettings?.meta_pixel_id),
     };
   },
 
