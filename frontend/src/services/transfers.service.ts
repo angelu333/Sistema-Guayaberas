@@ -51,88 +51,29 @@ export const transfersService = {
    * Crea una nueva transferencia entre sucursales en estado "pendiente".
    */
   async createTransfer(dto: CreateTransferDTO): Promise<{ success: boolean; transferId?: string; folio?: string; error?: string }> {
-    // 1. Generar folio automático
-    const { data: folioData, error: folioError } = await supabase.rpc(
-      "generate_transfer_folio",
-      { p_tenant_id: dto.tenantId }
-    );
+    const { data, error } = await supabase.rpc("create_atomic_transfer", {
+      p_user_id: dto.userId,
+      p_origen_location_id: dto.origenLocationId,
+      p_destino_location_id: dto.destinoLocationId,
+      p_items: dto.items.map((item) => ({
+        variantId: item.variantId,
+        quantity: item.quantity,
+      })),
+      p_notes: dto.notes?.trim() || "",
+    });
 
-    if (folioError) {
-      return { success: false, error: "Error al generar folio de transferencia: " + folioError.message };
+    if (error || !data?.transferId || !data?.folio) {
+      return {
+        success: false,
+        error: error?.message || "No se pudo completar la transferencia.",
+      };
     }
 
-    const folio = folioData as string;
-
-    // 2. Crear la transferencia principal
-    const { data: transfer, error: transferError } = await supabase
-      .from("transferencias")
-      .insert({
-        tenant_id: dto.tenantId,
-        folio,
-        origen_location_id: dto.origenLocationId,
-        destino_location_id: dto.destinoLocationId,
-        status: "en_transito",
-        notes: dto.notes?.trim() || null,
-        created_by: dto.userId,
-      })
-      .select("id")
-      .single();
-
-    if (transferError || !transfer) {
-      return { success: false, error: "Error al crear la transferencia: " + transferError?.message };
-    }
-
-    const transferId = transfer.id;
-
-    // 3. Insertar el detalle de variantes
-    const detalleRows = dto.items.map((item) => ({
-      tenant_id: dto.tenantId,
-      transferencia_id: transferId,
-      variant_id: item.variantId,
-      quantity: item.quantity,
-    }));
-
-    const { error: detalleError } = await supabase
-      .from("detalle_transferencias")
-      .insert(detalleRows);
-
-    if (detalleError) {
-      return { success: false, error: "Error al guardar el detalle de la transferencia: " + detalleError.message };
-    }
-
-    // 4. Registrar movimientos de inventario: SALIDA en origen
-    const movimientosSalida = dto.items.map((item) => ({
-      tenant_id: dto.tenantId,
-      variant_id: item.variantId,
-      location_id: dto.origenLocationId,
-      type: "SALIDA" as const,
-      quantity: item.quantity,
-      reason: `Transferencia ${folio} hacia destino`,
-      user_id: dto.userId,
-    }));
-
-    await supabase.from("movimientos_inventario").insert(movimientosSalida);
-
-    // 5. Registrar movimientos de inventario: ENTRADA en destino
-    const movimientosEntrada = dto.items.map((item) => ({
-      tenant_id: dto.tenantId,
-      variant_id: item.variantId,
-      location_id: dto.destinoLocationId,
-      type: "ENTRADA" as const,
-      quantity: item.quantity,
-      reason: `Transferencia ${folio} desde origen`,
-      user_id: dto.userId,
-    }));
-
-    await supabase.from("movimientos_inventario").insert(movimientosEntrada);
-
-    // 6. Marcar la transferencia como completada
-    await supabase
-      .from("transferencias")
-      .update({ status: "completada", completed_at: new Date().toISOString() })
-      .eq("id", transferId);
-
-    return { success: true, transferId, folio };
+    return {
+      success: true,
+      transferId: data.transferId,
+      folio: data.folio,
+    };
   },
 
   /**

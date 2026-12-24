@@ -112,125 +112,41 @@ export const salesService = {
           return { success: false, error: error?.message || "No se pudo completar la venta." };
         }
         if (live) {
-          const total = params.payments.reduce((sum, payment) => sum + payment.amount, 0);
           notifySale(params.tenantId, data.ticketNumber, params.items, total, data.saleId);
         }
         return { success: true, saleId: data.saleId, ticketNumber: data.ticketNumber };
       }
     }
-    const {
-      tenantId,
-      sellerId,
-      payments,
-      clientId = null,
-      notes = "",
-      locationId = null,
-    } = params;
 
-    // 1. Generar numero de ticket
-    const { data: ticketData, error: ticketError } = await supabase.rpc(
-      "generate_ticket_number",
-      { p_tenant_id: tenantId }
-    );
-
-    if (ticketError) {
-      return { success: false, error: "Error al generar numero de ticket: " + ticketError.message };
-    }
-
-    const ticketNumber = ticketData as string;
-
-    // 2. Insertar venta principal (con sucursal activa si se provee)
-    const { data: sale, error: saleError } = await supabase
-      .from("ventas")
-      .insert({
-        tenant_id: tenantId,
-        ticket_number: ticketNumber,
-        client_id: clientId || null,
-        seller_id: sellerId,
-        location_id: locationId || null,
-        subtotal,
-        discount_amount: discountAmount,
-        total,
-        status: "completed",
-        notes: notes || null,
-      })
-      .select("id")
-      .single();
-
-    if (saleError || !sale) {
-      return { success: false, error: "Error al registrar la venta: " + saleError?.message };
-    }
-
-    const saleId = sale.id;
-
-    // 3. Insertar detalle de items
-    const detalleRows = items.map((item) => ({
-      tenant_id: tenantId,
-      sale_id: saleId,
-      variant_id: item.variantId,
-      quantity: item.quantity,
-      unit_price: item.unitPrice,
-      discount_pct: item.discountPercent,
-      subtotal: roundSaleAmount(saleLineSubtotal(item)),
-    }));
-
-    const { error: detalleError } = await supabase
-      .from("detalle_ventas")
-      .insert(detalleRows);
-
-    if (detalleError) {
-      return { success: false, error: "Error al guardar el detalle de la venta: " + detalleError.message };
-    }
-
-    // 4. Insertar pagos
-    const pagoRows = payments.map((p) => ({
-      tenant_id: tenantId,
-      sale_id: saleId,
-      method: p.method,
-      amount: p.amount,
-    }));
-
-    const { error: pagoError } = await supabase
-      .from("pagos_venta")
-      .insert(pagoRows);
-
-    if (pagoError) {
-      return { success: false, error: "Error al registrar el pago: " + pagoError.message };
-    }
-
-    // 5. Registrar movimiento de inventario VENTA por cada item
-    // Usar la sucursal activa si se provee, si no buscar la primera del tenant
-    let resolvedLocationId = locationId || null;
-
-    if (!resolvedLocationId) {
-      const { data: ubicaciones } = await supabase
-        .from("ubicaciones")
-        .select("id")
-        .eq("tenant_id", tenantId)
-        .eq("is_active", true)
-        .order("created_at")
-        .limit(1);
-      resolvedLocationId = ubicaciones?.[0]?.id || null;
-    }
-
-    if (resolvedLocationId) {
-      const movimientoRows = items.map((item) => ({
-        tenant_id: tenantId,
-        variant_id: item.variantId,
-        location_id: resolvedLocationId,
-        type: "VENTA",
+    const { data: atomicData, error: atomicError } = await supabase.rpc("complete_pos_sale", {
+      p_seller_id: params.sellerId,
+      p_items: params.items.map((item) => ({
+        variantId: item.variantId,
         quantity: item.quantity,
-        reason: `Venta ${ticketNumber}`,
-        user_id: sellerId,
-      }));
+        unitPrice: item.unitPrice,
+        discountPercent: item.discountPercent,
+      })),
+      p_payments: params.payments,
+      p_client_id: params.clientId || null,
+      p_discount: finalTotal === undefined ? globalDiscountPercent : getSaleAdjustmentPercent(items, finalTotal),
+      p_notes: params.notes ?? "",
+      p_location_id: params.locationId || null,
+    });
 
-      await supabase.from("movimientos_inventario").insert(movimientoRows);
+    if (atomicError || !atomicData?.saleId || !atomicData?.ticketNumber) {
+      return {
+        success: false,
+        error: atomicError?.message || "No se pudo completar la venta.",
+      };
     }
 
-    // 6. Disparar notificación push a los administradores del tenant (fire-and-forget)
-    notifySale(tenantId, ticketNumber, items, total, saleId);
+    notifySale(params.tenantId, atomicData.ticketNumber, params.items, total, atomicData.saleId);
 
-    return { success: true, saleId, ticketNumber };
+    return {
+      success: true,
+      saleId: atomicData.saleId,
+      ticketNumber: atomicData.ticketNumber,
+    };
   },
 
 

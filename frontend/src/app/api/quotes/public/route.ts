@@ -70,29 +70,62 @@ export async function POST(req: NextRequest) {
     const randomSuffix = Math.floor(1000 + Math.random() * 9000);
     const quoteNumber = `COT-${todayStr}-${randomSuffix}`;
 
-    const totalPieces = items.reduce((acc, i) => acc + (Number(i.quantity) || 1), 0);
-    let rawSubtotal = 0;
-
-    const validItems = items.filter((item) => item.variantId);
+    const validItems = items.filter(
+      (item) => typeof item.variantId === "string" && item.variantId.trim() !== ""
+    );
     if (validItems.length === 0) {
       return NextResponse.json({ success: false, error: "Las variantes seleccionadas no son válidas" }, { status: 400 });
     }
 
-    const detailRows = validItems.map((item) => {
-      const q = Number(item.quantity) || 1;
-      const p = Number(item.unitPrice) || 0;
-      const lineSubtotal = q * p;
+    // Consultar precios reales en el servidor (nunca confiar en unitPrice del cliente).
+    const variantIds = [...new Set(validItems.map((i) => i.variantId))];
+    const { data: variantRows, error: variantErr } = await supabaseAdmin
+      .from("variantes_producto")
+      .select("id, sale_price, is_active, productos!inner(is_active, tenant_id)")
+      .eq("tenant_id", tenantId)
+      .in("id", variantIds);
+
+    if (variantErr) {
+      return NextResponse.json({ success: false, error: "No se pudieron verificar los precios." }, { status: 500 });
+    }
+
+    const priceByVariant = new Map<string, number>();
+    for (const row of (variantRows || []) as any[]) {
+      const prod = Array.isArray(row.productos) ? row.productos[0] : row.productos;
+      if (row.is_active && prod?.is_active && prod?.tenant_id === tenantId) {
+        priceByVariant.set(row.id, Number(row.sale_price || 0));
+      }
+    }
+
+    let totalPieces = 0;
+    let rawSubtotal = 0;
+    const detailRows = [];
+    for (const item of validItems) {
+      const serverPrice = priceByVariant.get(item.variantId);
+      if (serverPrice === undefined || serverPrice <= 0) {
+        return NextResponse.json(
+          { success: false, error: "Uno o más artículos no están disponibles o no pertenecen a esta tienda." },
+          { status: 400 }
+        );
+      }
+      const q = Math.floor(Number(item.quantity));
+      if (!Number.isFinite(q) || q < 1 || q > 1000) {
+        return NextResponse.json({ success: false, error: "Cantidad inválida en la cotización." }, { status: 400 });
+      }
+      totalPieces += q;
+      const lineSubtotal = Math.round(q * serverPrice * 100) / 100;
       rawSubtotal += lineSubtotal;
-      return {
+      detailRows.push({
         tenant_id: tenantId,
         variant_id: item.variantId,
         quantity: q,
-        unit_price: p,
+        unit_price: serverPrice,
         discount_percent: 0,
-        final_unit_price: p,
+        final_unit_price: serverPrice,
         subtotal: lineSubtotal,
-      };
-    });
+      });
+    }
+    rawSubtotal = Math.round(rawSubtotal * 100) / 100;
 
     // Insertar cotización usando service role (bypasea RLS)
     const { data: quote, error: quoteErr } = await supabaseAdmin
@@ -130,7 +163,11 @@ export async function POST(req: NextRequest) {
 
     if (detailErr) {
       console.error("[API/QUOTES/PUBLIC] Error al insertar detalle_cotizaciones:", detailErr);
-      // La cotización principal ya se creó con éxito
+      await supabaseAdmin.from("cotizaciones").delete().eq("id", quote.id);
+      return NextResponse.json(
+        { success: false, error: "Error al guardar el detalle de la cotización." },
+        { status: 500 }
+      );
     }
 
     console.log(`[API/QUOTES/PUBLIC] Cotización creada con éxito: ${quoteNumber} (${quote.id}) para tenant: ${tenantId}`);
