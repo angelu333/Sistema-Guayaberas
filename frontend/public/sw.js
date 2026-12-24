@@ -3,7 +3,8 @@
 // Maneja notificaciones push en segundo plano y cache offline.
 // ================================================================
 
-const CACHE_NAME = "guayabera-manager-v1";
+// v2: deja de guardar respuestas de /api/ y elimina la cache anterior.
+const CACHE_NAME = "guayabera-manager-v2";
 
 // Archivos esenciales para funcionamiento offline básico
 const OFFLINE_ASSETS = ["/", "/dashboard", "/offline.html"];
@@ -51,11 +52,11 @@ self.addEventListener("fetch", (event) => {
   if (event.request.url.includes("supabase.co")) return;
 
   const url = new URL(event.request.url);
-  if (url.pathname.startsWith("/api/admin/mercado-pago") ||
-      url.pathname.startsWith("/api/test-checkout") ||
-      url.pathname.startsWith("/api/admin/test-checkout") ||
-      url.pathname.startsWith("/api/checkout") ||
-      url.pathname.startsWith("/api/admin/checkout") ||
+  // Las respuestas de API contienen datos privados o cambiantes: nunca se guardan.
+  if (url.origin !== self.location.origin ||
+      url.pathname.startsWith("/api/") ||
+      url.pathname.startsWith("/agentes") ||
+      url.pathname.startsWith("/cotizacion/") ||
       url.pathname.includes("/pedido/") || event.request.cache === "no-store") return;
 
   event.respondWith(

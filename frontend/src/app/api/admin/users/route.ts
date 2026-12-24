@@ -123,7 +123,10 @@ export async function GET() {
       })
     );
 
-    return NextResponse.json({ users: usersWithEmail });
+    return NextResponse.json(
+      { users: usersWithEmail },
+      { headers: { "Cache-Control": "private, no-store" } }
+    );
   } catch (err: any) {
     return NextResponse.json({ error: err.message }, { status: 500 });
   }
@@ -252,6 +255,18 @@ export async function PUT(req: NextRequest) {
     if (adminUser.id === userId && isActive === false) {
       return NextResponse.json(
         { error: "No puedes desactivar tu propia cuenta de administrador." },
+        { status: 400 }
+      );
+    }
+
+    if (role !== undefined && !["admin", "seller", "production", "buyer"].includes(role)) {
+      return NextResponse.json({ error: "Rol inválido." }, { status: 400 });
+    }
+
+    // Evitar que el admin se quite a sí mismo el rol de administrador.
+    if (adminUser.id === userId && role !== undefined && role !== "admin") {
+      return NextResponse.json(
+        { error: "No puedes quitarte el rol de administrador." },
         { status: 400 }
       );
     }

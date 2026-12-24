@@ -76,16 +76,23 @@ El [procedimiento para activar la tienda oficial de Betel](backend/supabase/BETE
 
 La [guía de cobros para Avaris](backend/supabase/AVARIS_PRODUCCION.md) cubre la migración 028 y la conexión de su tienda con Mercado Pago. Avaris tiene rutas propias de administración, cobro y notificaciones dentro del mismo despliegue.
 
-## Verificación local
+## Verificación local y CI
 
 Desde `frontend`:
 
 ```powershell
-node scripts/test-quote-agreed-prices.mjs
-node --test scripts/test-betel-checkout.mjs scripts/test-mercado-pago-sandbox.mjs
+npx tsc --noEmit
+npm test
+npm run build
 ```
 
-El 2 de diciembre pasaron la regresión de cotizaciones y las 15 pruebas de checkout y OAuth con respuestas simuladas. Para validar el esquema y las reservas con PostgreSQL local, las guías de migración y Betel describen las pruebas con PGlite. Para confirmar un despliegue se necesita comprobar su versión, base y configuración en el entorno correspondiente.
+Además, el workflow [verificacion.yml](.github/workflows/verificacion.yml) ejecuta en GitHub Actions la validación de tipos, pruebas unitarias/de seguridad, pruebas aisladas de PostgreSQL en PGlite (`test-fase1-db.mjs` y `test-fase2-db.mjs`) y la compilación de producción.
+
+## Continuidad y migraciones recientes
+
+- [034_fase1_seguridad_p0.sql](backend/supabase/migrations/034_fase1_seguridad_p0.sql): Cierra lectura anónima masiva de `cotizaciones` (reemplazada por `get_public_quote(uuid)`) y elimina políticas `INSERT` abiertas.
+- [035_fase2_integridad_p1.sql](backend/supabase/migrations/035_fase2_integridad_p1.sql): Agrega `complete_pos_sale` (POS atómico universal para Dzib y tiendas estándar), `create_atomic_transfer` y descuenta `checkout_reservations` en el POS de Betel/Avaris.
+- [CONTINUIDAD_Y_RESPALDOS.md](backend/supabase/CONTINUIDAD_Y_RESPALDOS.md): Guía de planes comerciales, respaldos de BD/Storage, simulacro de restauración y checklist de salida a producción.
 
 ## Referencias de diseño
 

@@ -10,6 +10,34 @@ import { authService } from "@/services/auth.service";
 import { useAuthStore } from "@/stores/auth.store";
 import { useTenantStore } from "@/stores/tenant.store";
 
+const SELLER_BLOCKED_PATHS = [
+  "/produccion",
+  "/insumos",
+  "/reportes",
+  "/configuracion",
+  "/sucursales",
+  "/auditoria",
+  "/compras",
+];
+
+const PRODUCTION_BLOCKED_PATHS = [
+  "/pos",
+  "/ventas",
+  "/cotizaciones",
+  "/clientes",
+  "/sucursales",
+  "/configuracion",
+  "/reportes",
+];
+
+/** Devuelve a dónde redirigir si el rol no debe ver la ruta actual. */
+function getRedirectForRole(role: string, pathname: string, tenantSlug?: string | null): string | null {
+  if (role === "buyer") return `/catalogo/${tenantSlug || "catalogo"}`;
+  if (role === "seller" && SELLER_BLOCKED_PATHS.some((p) => pathname.startsWith(p))) return "/dashboard";
+  if (role === "production" && PRODUCTION_BLOCKED_PATHS.some((p) => pathname.startsWith(p))) return "/produccion";
+  return null;
+}
+
 export default function DashboardLayout({
   children,
 }: {
@@ -47,40 +75,12 @@ export default function DashboardLayout({
             createdAt: "",
           });
 
-          // Control de acceso por rol (RBAC)
-          const role = currentSession.role;
-          if (role === "buyer") {
-            // El comprador solo accede al catálogo digital, no al dashboard
-            const tenantSlug = currentSession.tenantSlug || "catalogo";
-            router.push(`/catalogo/${tenantSlug}`);
-            return;
-          } else if (role === "seller") {
-            // Rutas exclusivas del admin — el seller NO puede acceder
-            const adminOnlyPaths = [
-              "/produccion",
-              "/insumos",
-              "/reportes",
-              "/configuracion",
-              "/sucursales",
-              "/auditoria",
-              "/compras",
-            ];
-            if (adminOnlyPaths.some((p) => pathname.startsWith(p))) {
-              router.push("/dashboard");
-            }
-          } else if (role === "production") {
-            const sellerOrAdminPaths = [
-              "/pos",
-              "/ventas",
-              "/cotizaciones",
-              "/clientes",
-              "/sucursales",
-              "/configuracion",
-              "/reportes",
-            ];
-            if (sellerOrAdminPaths.some((p) => pathname.startsWith(p))) {
-              router.push("/produccion");
-            }
+          // Control de acceso por rol (RBAC). La revalidación en cada navegación
+          // ocurre en el efecto que depende de pathname.
+          const target = getRedirectForRole(currentSession.role, pathname, currentSession.tenantSlug);
+          if (target && target !== pathname) {
+            router.replace(target);
+            if (currentSession.role === "buyer") return;
           }
         } else if (!session) {
           // Si no hay sesión ni local ni remota, redirigir al login
@@ -100,6 +100,14 @@ export default function DashboardLayout({
       isMounted = false;
     };
   }, []);
+
+  // Revalida el acceso por rol en cada navegación interna, no solo al cargar.
+  // Es una ayuda de interfaz: el servidor y RLS siguen siendo el control real.
+  useEffect(() => {
+    if (!session) return;
+    const target = getRedirectForRole(session.role, pathname, session.tenantSlug);
+    if (target && target !== pathname) router.replace(target);
+  }, [pathname, session, router]);
 
 
   if (checkingAuth && !session) {

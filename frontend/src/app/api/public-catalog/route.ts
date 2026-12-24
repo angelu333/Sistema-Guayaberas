@@ -22,15 +22,21 @@ export async function GET(req: NextRequest) {
     let tenantData: any = null;
 
     if (slug) {
-      const rawSlug = decodeURIComponent(slug || "").trim();
+      // Solo se aceptan caracteres válidos de slug para que el valor no altere el filtro.
+      const rawSlug = decodeURIComponent(slug || "").trim().toLowerCase().replace(/[^a-z0-9-]/g, "").slice(0, 80);
       const cleanSlugWithoutPrefix = rawSlug.replace(/^guayaberas-?/i, "");
+      const slugCandidates = [...new Set([rawSlug, cleanSlugWithoutPrefix].filter(Boolean))];
+      if (slugCandidates.length === 0) {
+        return NextResponse.json({ error: "Empresa no encontrada" }, { status: 404 });
+      }
 
       // 1. Búsqueda por slug
       const { data: tData } = await supabaseAdmin
         .from("tenants")
         .select("id, name, slug, phone, email, address, logo_url, whatsapp, is_active, tenant_settings(ticket_header)")
-        .or(`slug.eq.${rawSlug},slug.eq.${cleanSlugWithoutPrefix}`)
+        .in("slug", slugCandidates)
         .eq("is_active", true)
+        .limit(1)
         .maybeSingle();
 
       tenantData = tData;
