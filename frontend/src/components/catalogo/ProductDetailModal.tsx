@@ -1,14 +1,11 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import {
   X,
   ChevronLeft,
   ChevronRight,
   MessageCircle,
-  ShieldCheck,
-  Truck,
-  Scissors,
   Ruler,
   Shirt,
   Plus,
@@ -33,7 +30,97 @@ interface ProductDetailModalProps {
   tenantName?: string;
   tenantWhatsapp?: string | null;
   onAddToCart?: (item: PublicCartItem) => void;
+  colorOptions?: { name: string; hexCode: string | null }[];
 }
+
+const FALLBACK_COLOR_HEX: Record<string, string> = {
+  blanco: "#FFFFFF",
+  negro: "#222624",
+  "azul cielo": "#8BB8E8",
+  "azul marino": "#243343",
+  lino: "#E6DCCB",
+  beige: "#E6DCCB",
+  natural: "#E6DCCB",
+  arena: "#E6DCCB",
+  rosa: "#F2B8C6",
+  verde: "#556B5D",
+  amarillo: "#E8C55A",
+  mostaza: "#E8C55A",
+  gris: "#9CA3AF",
+  rojo: "#8E3535",
+  vino: "#8E3535",
+};
+
+function resolveColorHex(
+  colorName: string,
+  colorOptions?: { name: string; hexCode: string | null }[]
+): string | null {
+  const normalized = colorName.trim().toLowerCase();
+  if (!normalized) return null;
+
+  const matchedOption = colorOptions?.find(
+    (opt) => opt.name.trim().toLowerCase() === normalized && Boolean(opt.hexCode)
+  );
+  if (matchedOption?.hexCode) {
+    return matchedOption.hexCode;
+  }
+
+  if (FALLBACK_COLOR_HEX[normalized]) {
+    return FALLBACK_COLOR_HEX[normalized];
+  }
+
+  for (const [key, hex] of Object.entries(FALLBACK_COLOR_HEX)) {
+    if (normalized.includes(key)) return hex;
+  }
+
+  return null;
+}
+
+function getInitialSelection(product: PublicProductView) {
+  const firstColor = product.availableColors[0] || "";
+
+  const fixedSleeve = product.sleeveTypeName || "";
+  const activeSleeve =
+    fixedSleeve ||
+    Array.from(
+      new Set(
+        product.variants
+          .filter((v) => !firstColor || v.colorName === firstColor)
+          .map((v) => v.sleeveTypeName)
+          .filter(Boolean) as string[]
+      )
+    )[0] ||
+    "";
+
+  const matchingVariants = product.variants.filter(
+    (v) =>
+      (!firstColor || v.colorName === firstColor) &&
+      (!activeSleeve || v.sleeveTypeName === activeSleeve)
+  );
+
+  const uniqueSizes = Array.from(
+    new Set(matchingVariants.map((v) => v.sizeName).filter(Boolean) as string[])
+  );
+
+  const firstInStockSize = uniqueSizes.find((sz) =>
+    matchingVariants.some((v) => v.sizeName === sz && (v.stock ?? 0) > 0)
+  );
+
+  return {
+    color: firstColor,
+    sleeve: activeSleeve,
+    size: firstInStockSize || uniqueSizes[0] || "",
+  };
+}
+
+const SIZE_GUIDE_ITEMS = [
+  { size: "36", chest: "92 cm" },
+  { size: "38", chest: "97 cm" },
+  { size: "40", chest: "102 cm" },
+  { size: "42", chest: "107 cm" },
+  { size: "44", chest: "112 cm" },
+  { size: "46", chest: "117 cm" },
+];
 
 export function ProductDetailModal({
   isOpen,
@@ -43,70 +130,75 @@ export function ProductDetailModal({
   tenantName = "Guayaberas Ábito & Montejo",
   tenantWhatsapp,
   onAddToCart,
+  colorOptions,
 }: ProductDetailModalProps) {
+  if (!isOpen || !product) return null;
+
+  return (
+    <ProductDetailModalContent
+      key={product.cardKey || product.productId}
+      onClose={onClose}
+      product={product}
+      tenantId={tenantId}
+      tenantName={tenantName}
+      tenantWhatsapp={tenantWhatsapp}
+      onAddToCart={onAddToCart}
+      colorOptions={colorOptions}
+    />
+  );
+}
+
+interface ProductDetailModalContentProps {
+  onClose: () => void;
+  product: PublicProductView;
+  tenantId?: string;
+  tenantName: string;
+  tenantWhatsapp?: string | null;
+  onAddToCart?: (item: PublicCartItem) => void;
+  colorOptions?: { name: string; hexCode: string | null }[];
+}
+
+function ProductDetailModalContent({
+  onClose,
+  product,
+  tenantId,
+  tenantName,
+  tenantWhatsapp,
+  onAddToCart,
+  colorOptions,
+}: ProductDetailModalContentProps) {
+  const initialSelection = getInitialSelection(product);
+
   const [activeImageIndex, setActiveImageIndex] = useState(0);
-  const [selectedColor, setSelectedColor] = useState<string>("");
-  const [selectedSleeve, setSelectedSleeve] = useState<string>("");
-  const [selectedSize, setSelectedSize] = useState<string>("");
+  const [selectedColor, setSelectedColor] = useState<string>(initialSelection.color);
+  const [selectedSleeve, setSelectedSleeve] = useState<string>(initialSelection.sleeve);
+  const [selectedSize, setSelectedSize] = useState<string>(initialSelection.size);
   const [quantity, setQuantity] = useState(1);
   const [showSizeGuide, setShowSizeGuide] = useState(false);
   const [addedSuccess, setAddedSuccess] = useState(false);
   const [isZoomOpen, setIsZoomOpen] = useState(false);
 
-  useEffect(() => {
-    if (isOpen && product) {
-      setActiveImageIndex(0);
-      const firstColor = product.availableColors[0] || "";
-      setSelectedColor(firstColor);
+  const touchStartXRef = useRef<number | null>(null);
+  const addedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-      // Si la tarjeta tiene un tipo de manga fijo (viene de la nueva agrupación por manga),
-      // usarlo directamente; si no, detectar la primera manga disponible.
-      const fixedSleeve = product.sleeveTypeName || "";
-      if (fixedSleeve) {
-        setSelectedSleeve(fixedSleeve);
-      } else {
-        const sleeves = product.variants
-          .filter((v) => !firstColor || v.colorName === firstColor)
-          .map((v) => v.sleeveTypeName)
-          .filter(Boolean) as string[];
-        const uniqueSleeves = Array.from(new Set(sleeves));
-        setSelectedSleeve(uniqueSleeves[0] || "");
+  useEffect(() => {
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      if (addedTimerRef.current) clearTimeout(addedTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !isZoomOpen) {
+        onClose();
       }
-      const activeSleeve = fixedSleeve || (() => {
-        const s = product.variants
-          .filter((v) => !firstColor || v.colorName === firstColor)
-          .map((v) => v.sleeveTypeName)
-          .filter(Boolean) as string[];
-        return Array.from(new Set(s))[0] || "";
-      })();
-
-      // Tallas disponibles para primer color y tipo de manga activo
-      const sizes = product.variants
-        .filter(
-          (v) =>
-            (!firstColor || v.colorName === firstColor) &&
-            (!activeSleeve || v.sleeveTypeName === activeSleeve)
-        )
-        .map((v) => v.sizeName)
-        .filter(Boolean) as string[];
-      const uniqueSizes = Array.from(new Set(sizes));
-      setSelectedSize(uniqueSizes[0] || "");
-      setQuantity(1);
-      setShowSizeGuide(false);
-      setAddedSuccess(false);
-    }
-  }, [isOpen, product]);
-
-  useEffect(() => {
-    if (isOpen) {
-      document.body.style.overflow = "hidden";
-    } else {
-      document.body.style.overflow = "";
-    }
-    return () => { document.body.style.overflow = ""; };
-  }, [isOpen]);
-
-  if (!isOpen || !product) return null;
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isZoomOpen, onClose]);
 
   const images =
     product.images && product.images.length > 0
@@ -144,6 +236,20 @@ export function ProductDetailModal({
       ? selectedSize
       : availableSizes[0] || "";
 
+  const hasMultipleColors = product.availableColors.length > 1;
+  const hasMultipleSleeves = availableSleeves.length > 1;
+  const hasLongSizeLabels = availableSizes.some((s) => s.length > 4);
+
+  const hasAnySoldOutSize = availableSizes.some((size) => {
+    const v = product.variants.find(
+      (variant) =>
+        (!currentColor || variant.colorName === currentColor) &&
+        (!currentSleeve || variant.sleeveTypeName === currentSleeve) &&
+        variant.sizeName === size
+    );
+    return (v?.stock ?? 0) <= 0;
+  });
+
   // Variante exacta
   const matchingVariant = product.variants.find(
     (v) =>
@@ -157,35 +263,56 @@ export function ProductDetailModal({
   const isOutOfStock = matchingVariant ? matchingVariant.stock <= 0 : false;
   const isLowStock = currentStock > 0 && currentStock <= 3;
 
+  const formattedUnitPrice = finalPrice.toLocaleString("es-MX", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+  const formattedSubtotal = (finalPrice * quantity).toLocaleString("es-MX", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+
   const handleColorChange = (newColor: string) => {
     setSelectedColor(newColor);
-    
-    // Recalcular mangas disponibles
+
     const sleeves = product.variants
       .filter((v) => v.colorName === newColor)
       .map((v) => v.sleeveTypeName)
       .filter(Boolean) as string[];
     const uniqueSleeves = Array.from(new Set(sleeves));
-    const newSleeve = uniqueSleeves.includes(selectedSleeve) ? selectedSleeve : uniqueSleeves[0] || "";
+    const newSleeve = uniqueSleeves.includes(selectedSleeve)
+      ? selectedSleeve
+      : uniqueSleeves[0] || "";
     setSelectedSleeve(newSleeve);
 
-    // Recalcular tallas
-    const validSizes = product.variants
-      .filter((v) => v.colorName === newColor && (!newSleeve || v.sleeveTypeName === newSleeve))
-      .map((v) => v.sizeName)
-      .filter(Boolean) as string[];
-    const unique = Array.from(new Set(validSizes));
-    if (!unique.includes(selectedSize)) setSelectedSize(unique[0] || "");
+    const validVariants = product.variants.filter(
+      (v) => v.colorName === newColor && (!newSleeve || v.sleeveTypeName === newSleeve)
+    );
+    const unique = Array.from(
+      new Set(validVariants.map((v) => v.sizeName).filter(Boolean) as string[])
+    );
+    if (!unique.includes(selectedSize)) {
+      const nextInStock = unique.find((sz) =>
+        validVariants.some((v) => v.sizeName === sz && (v.stock ?? 0) > 0)
+      );
+      setSelectedSize(nextInStock || unique[0] || "");
+    }
   };
 
   const handleSleeveChange = (newSleeve: string) => {
     setSelectedSleeve(newSleeve);
-    const validSizes = product.variants
-      .filter((v) => (!currentColor || v.colorName === currentColor) && v.sleeveTypeName === newSleeve)
-      .map((v) => v.sizeName)
-      .filter(Boolean) as string[];
-    const unique = Array.from(new Set(validSizes));
-    if (!unique.includes(selectedSize)) setSelectedSize(unique[0] || "");
+    const validVariants = product.variants.filter(
+      (v) => (!currentColor || v.colorName === currentColor) && v.sleeveTypeName === newSleeve
+    );
+    const unique = Array.from(
+      new Set(validVariants.map((v) => v.sizeName).filter(Boolean) as string[])
+    );
+    if (!unique.includes(selectedSize)) {
+      const nextInStock = unique.find((sz) =>
+        validVariants.some((v) => v.sizeName === sz && (v.stock ?? 0) > 0)
+      );
+      setSelectedSize(nextInStock || unique[0] || "");
+    }
   };
 
   const handlePrevImage = () => {
@@ -198,18 +325,37 @@ export function ProductDetailModal({
     setActiveImageIndex((prev) => (prev === images.length - 1 ? 0 : prev + 1));
   };
 
+  const handleGalleryTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    touchStartXRef.current = e.touches[0]?.clientX ?? null;
+  };
+
+  const handleGalleryTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (touchStartXRef.current === null || images.length <= 1) {
+      touchStartXRef.current = null;
+      return;
+    }
+    const endX = e.changedTouches[0]?.clientX ?? touchStartXRef.current;
+    const deltaX = endX - touchStartXRef.current;
+    touchStartXRef.current = null;
+
+    if (Math.abs(deltaX) > 40) {
+      if (deltaX < 0) handleNextImage();
+      else handlePrevImage();
+    }
+  };
+
   const selectedItem: PublicCartItem | null = matchingVariant
     ? {
-      cartItemId: `${product.productId}-${currentColor}-${currentSleeve}-${currentSize}`,
-      productId: product.productId,
-      variantId: matchingVariant.variantId,
-      productName: `${product.name}${currentSleeve ? ` (${currentSleeve})` : ""}`,
-      colorName: currentColor,
-      sizeName: currentSize,
-      unitPrice: finalPrice,
-      quantity,
-      imageUrl: images[0] || product.imageUrl || null,
-    }
+        cartItemId: `${product.productId}-${currentColor}-${currentSleeve}-${currentSize}`,
+        productId: product.productId,
+        variantId: matchingVariant.variantId,
+        productName: `${product.name}${currentSleeve ? ` (${currentSleeve})` : ""}`,
+        colorName: currentColor,
+        sizeName: currentSize,
+        unitPrice: finalPrice,
+        quantity,
+        imageUrl: images[0] || product.imageUrl || null,
+      }
     : null;
 
   const handleAddToCartClick = () => {
@@ -223,7 +369,7 @@ export function ProductDetailModal({
     });
     onAddToCart(selectedItem);
     setAddedSuccess(true);
-    setTimeout(() => {
+    addedTimerRef.current = setTimeout(() => {
       setAddedSuccess(false);
       onClose();
     }, 1200);
@@ -242,10 +388,13 @@ export function ProductDetailModal({
       productName: product.name,
       quantity,
     });
-    const totalAmount = (finalPrice * quantity).toLocaleString("es-MX", { style: "currency", currency: "MXN" });
+    const totalAmount = (finalPrice * quantity).toLocaleString("es-MX", {
+      style: "currency",
+      currency: "MXN",
+    });
     const message =
       `¡Hola ${tenantName}! Me interesa adquirir lo siguiente:\n\n` +
-      `Guayabera: ${product.name}\n` +
+      `Prenda: ${product.name}\n` +
       `Color: ${currentColor || "Estándar"}\n` +
       `Manga: ${currentSleeve || "Estándar"}\n` +
       `Talla: ${currentSize || "Estándar"}\n` +
@@ -253,236 +402,342 @@ export function ProductDetailModal({
       `Total estimado: ${totalAmount} MXN\n\n` +
       `¿Tienen disponibilidad? ¿Hacen envíos?`;
 
-    window.open(
-      `https://wa.me/${phone}?text=${encodeURIComponent(message)}`,
-      "_blank"
-    );
+    window.open(`https://wa.me/${phone}?text=${encodeURIComponent(message)}`, "_blank");
   };
+
+  const singleColorHex = currentColor ? resolveColorHex(currentColor, colorOptions) : null;
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 font-[Outfit]"
-      style={{ backgroundColor: "rgba(38,48,43,0.75)", backdropFilter: "blur(6px)" }}
-      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
+      className="fixed inset-0 z-50 flex items-end md:items-center justify-center p-0 md:p-4 lg:p-6 font-[Outfit]"
+      style={{ backgroundColor: "rgba(38,48,43,0.72)", backdropFilter: "blur(6px)" }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
       <div
-        className="relative w-full max-w-4xl max-h-[92vh] flex flex-col md:flex-row rounded-3xl overflow-hidden shadow-2xl bg-white animate-fade-in"
+        role="dialog"
+        aria-modal="true"
+        aria-label={product.name}
+        className="relative w-full md:max-w-3xl lg:max-w-4xl max-h-[94dvh] md:max-h-[88vh] flex flex-col md:flex-row rounded-t-3xl md:rounded-3xl overflow-hidden shadow-2xl bg-white animate-slide-up-sheet md:animate-fade-in"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Botón flotante para cerrar (siempre visible en móvil y desktop) */}
+        {/* Indicador sutil de arrastre en móvil */}
+        <span
+          aria-hidden="true"
+          className="md:hidden absolute top-2 left-1/2 -translate-x-1/2 z-30 w-10 h-1 rounded-full bg-[#26302B]/20 pointer-events-none"
+        />
+
+        {/* Botón flotante para cerrar (único con title="Cerrar ventana") */}
         <button
+          type="button"
           onClick={onClose}
-          className="absolute top-3 right-3 z-30 w-8 h-8 rounded-full bg-white/90 backdrop-blur-sm text-[#26302B] hover:bg-white shadow-md flex items-center justify-center transition-all cursor-pointer"
+          className="absolute top-3 right-3 z-30 w-9 h-9 rounded-full bg-white/90 backdrop-blur-md text-[#26302B] hover:bg-white border border-[#E4DDD1]/80 shadow-md flex items-center justify-center transition-all cursor-pointer"
           title="Cerrar ventana"
+          aria-label="Cerrar ventana"
         >
           <X className="w-4 h-4" />
         </button>
 
-        {/* ============================================================
-            PANEL IZQUIERDO: CARRUSEL DE IMÁGENES + ZOOM
-            ============================================================ */}
+        {/* ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+            GALERÍA FOTOGRÁFICA PROTAGONISTA
+        ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ */}
         <div
-          className="relative w-full md:w-1/2 flex flex-col justify-between shrink-0 bg-[#F5EFE3] h-52 sm:h-64 md:h-auto md:min-h-[440px]"
+          onTouchStart={handleGalleryTouchStart}
+          onTouchEnd={handleGalleryTouchEnd}
+          className="relative w-full md:w-[47%] lg:w-1/2 shrink-0 bg-[#F3EDE2] h-[38dvh] min-h-[248px] max-h-[340px] sm:h-[42dvh] sm:max-h-[380px] md:h-auto md:max-h-none md:min-h-[500px] overflow-hidden select-none"
         >
-          {/* Imagen Principal */}
-          <div className="relative flex-1 flex items-center justify-center overflow-hidden h-full">
-            {images.length > 0 ? (
+          {images.length > 0 ? (
+            <>
+              {/* Fondo ambiental suave para evitar franjas vacías en móvil */}
+              <img
+                src={images[activeImageIndex]}
+                alt=""
+                aria-hidden="true"
+                className="absolute inset-0 w-full h-full object-cover scale-110 blur-2xl opacity-25 pointer-events-none"
+              />
               <img
                 src={images[activeImageIndex]}
                 alt={product.name}
-                className="w-full h-full object-contain md:object-cover object-center md:object-top transition-all duration-300 cursor-zoom-in"
                 onClick={() => setIsZoomOpen(true)}
+                className="relative z-10 w-full h-full object-contain md:object-cover object-center md:object-top transition-transform duration-300 cursor-zoom-in"
               />
-            ) : (
-              <div className="flex flex-col items-center justify-center text-[#C49A5A] gap-2 p-8">
-                <Shirt className="w-16 h-16 stroke-1" />
-                <span className="text-xs text-[#8B7D6B]">Sin fotografía</span>
-              </div>
-            )}
+            </>
+          ) : (
+            <div className="relative z-10 w-full h-full flex flex-col items-center justify-center text-[#C49A5A] gap-2 p-8">
+              <Shirt className="w-16 h-16 stroke-1" />
+              <span className="text-xs text-[#8B7D6B] font-medium">Sin fotografía</span>
+            </div>
+          )}
 
-            {/* Botón Lupa / Zoom */}
-            {images.length > 0 && (
+          {/* Cápsula superior izquierda: Ampliar + Contador */}
+          {images.length > 0 && (
+            <div className="absolute top-3 left-3 z-20 flex items-center gap-1.5">
               <button
+                type="button"
                 onClick={() => setIsZoomOpen(true)}
-                className="absolute top-3 left-3 p-1.5 rounded-xl bg-white/80 backdrop-blur-xs text-[#26302B] hover:bg-white transition-colors shadow-xs cursor-pointer"
+                className="h-8 px-2.5 rounded-full bg-white/90 backdrop-blur-md border border-[#E4DDD1]/80 text-[#26302B] hover:bg-white text-[11px] font-bold inline-flex items-center gap-1 shadow-sm transition-colors cursor-pointer"
                 title="Ampliar imagen"
+                aria-label="Ampliar imagen"
               >
-                <ZoomIn className="w-4 h-4" />
+                <ZoomIn className="w-3.5 h-3.5 text-[#556B5D]" />
+                <span className="hidden sm:inline">Ampliar</span>
               </button>
-            )}
+              {images.length > 1 && (
+                <span className="h-7 px-2 rounded-full bg-[#26302B]/75 backdrop-blur-md text-white text-[10px] font-bold inline-flex items-center">
+                  {activeImageIndex + 1} / {images.length}
+                </span>
+              )}
+            </div>
+          )}
 
-            {/* Flechas Carrusel */}
-            {images.length > 1 && (
-              <>
-                <button
-                  onClick={handlePrevImage}
-                  className="absolute left-2 top-1/2 -translate-y-1/2 p-1.5 rounded-full bg-white/80 backdrop-blur-xs text-[#26302B] hover:bg-white transition-colors shadow-xs cursor-pointer"
-                >
-                  <ChevronLeft className="w-4 h-4" />
-                </button>
-                <button
-                  onClick={handleNextImage}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 rounded-full bg-white/80 backdrop-blur-xs text-[#26302B] hover:bg-white transition-colors shadow-xs cursor-pointer"
-                >
-                  <ChevronRight className="w-4 h-4" />
-                </button>
-              </>
-            )}
-          </div>
-
-          {/* Miniaturas */}
+          {/* Flechas laterales */}
           {images.length > 1 && (
-            <div className="p-2 md:p-3 flex items-center justify-center gap-1.5 md:gap-2 overflow-x-auto bg-black/5 shrink-0">
+            <>
+              <button
+                type="button"
+                onClick={handlePrevImage}
+                aria-label="Imagen anterior"
+                className="absolute left-2.5 top-1/2 -translate-y-1/2 z-20 w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white/85 backdrop-blur-md text-[#26302B] hover:bg-white border border-[#E4DDD1]/70 shadow-sm flex items-center justify-center transition-all cursor-pointer"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={handleNextImage}
+                aria-label="Siguiente imagen"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 z-20 w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white/85 backdrop-blur-md text-[#26302B] hover:bg-white border border-[#E4DDD1]/70 shadow-sm flex items-center justify-center transition-all cursor-pointer"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </>
+          )}
+
+          {/* Miniaturas flotantes tipo glass */}
+          {images.length > 1 && (
+            <div className="absolute bottom-2.5 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 px-2 py-1.5 rounded-2xl bg-white/85 backdrop-blur-md border border-white/80 shadow-lg max-w-[90%] overflow-x-auto no-scrollbar">
               {images.map((imgUrl, idx) => (
                 <button
                   key={idx}
+                  type="button"
                   onClick={() => setActiveImageIndex(idx)}
-                  className="w-9 h-9 md:w-12 md:h-12 rounded-lg overflow-hidden border-2 transition-all shrink-0 cursor-pointer"
-                  style={{
-                    borderColor: activeImageIndex === idx ? "#556B5D" : "transparent",
-                    opacity: activeImageIndex === idx ? 1 : 0.6,
-                  }}
+                  aria-label={`Ver foto ${idx + 1}`}
+                  className={`w-9 h-10 sm:w-10 sm:h-11 rounded-xl overflow-hidden border-2 transition-all shrink-0 cursor-pointer ${
+                    activeImageIndex === idx
+                      ? "border-[#26302B] shadow-xs scale-105"
+                      : "border-transparent opacity-65 hover:opacity-100"
+                  }`}
                 >
-                  <img src={imgUrl} alt="" className="w-full h-full object-cover" />
+                  <img src={imgUrl} alt="" className="w-full h-full object-cover object-top" />
                 </button>
               ))}
             </div>
           )}
         </div>
 
-        {/* ============================================================
-            PANEL DERECHO: DETALLES, SELECCIÓN Y COMPRA
-            ============================================================ */}
-        <div className="w-full md:w-1/2 flex flex-col flex-1 min-h-0 bg-white overflow-hidden">
-          {/* Header visible en desktop */}
-          <div className="hidden md:flex p-4 border-b items-center justify-between" style={{ borderColor: "#EDE7DA" }}>
-            <span className="text-[11px] font-bold uppercase tracking-wider text-[#8B7D6B]">
-              Detalle de Producto
-            </span>
-          </div>
-
-          <div className="p-4 md:p-5 space-y-3.5 flex-1 overflow-y-auto">
-            {/* Categoría y Título */}
-            <div>
-              {product.categoryName && (
-                <span
-                  className="text-[10px] font-bold px-2 py-0.5 rounded-md uppercase tracking-wider"
-                  style={{ backgroundColor: "#EDE7DA", color: "#C49A5A" }}
-                >
+        {/* ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+            PANEL DERECHO / INFERIOR: DETALLES Y COMPRA
+        ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ */}
+        <div className="w-full md:w-[53%] lg:w-1/2 flex flex-col flex-1 min-h-0 bg-white overflow-hidden">
+          <div className="px-4 pt-3.5 pb-4 sm:px-5 md:p-6 space-y-3.5 md:space-y-4 flex-1 overflow-y-auto">
+            {/* 1) Categoría + Estado de disponibilidad en tiempo real */}
+            <div className="flex items-center justify-between gap-2 flex-wrap md:pr-11">
+              {product.categoryName ? (
+                <span className="text-[10px] font-extrabold px-2.5 py-0.5 rounded-full uppercase tracking-wider bg-[#F5EFE3] text-[#9A7234] border border-[#E6DAC6]">
                   {product.categoryName}
                 </span>
+              ) : (
+                <span />
               )}
-              <h2
-                className="text-xl font-extrabold tracking-tight mt-1.5"
-                style={{ color: "#26302B" }}
+
+              <span
+                className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border inline-flex items-center gap-1.5 ${
+                  isOutOfStock
+                    ? "bg-[#FAEAEA] text-[#A14A46] border-[#E7B7B2]"
+                    : isLowStock
+                    ? "bg-[#FBF4E8] text-[#9A671A] border-[#EAD0A2]"
+                    : "bg-[#EBF5F0] text-[#2D6A46] border-[#BCE0CA]"
+                }`}
               >
-                {product.name}
-              </h2>
+                <span
+                  aria-hidden="true"
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    isOutOfStock
+                      ? "bg-[#A14A46]"
+                      : isLowStock
+                      ? "bg-[#C49A5A]"
+                      : "bg-[#2D6A46]"
+                  }`}
+                />
+                {isOutOfStock
+                  ? "Agotado en esta talla"
+                  : isLowStock
+                  ? `¡Últimas ${currentStock} pza${currentStock !== 1 ? "s" : ""}!`
+                  : `${currentStock} pza${currentStock !== 1 ? "s" : ""} disponible${currentStock !== 1 ? "s" : ""}`}
+              </span>
             </div>
 
-            {/* Precio */}
+            {/* 2) Título, Precio y Fichas Compactas cuando hay 1 sola opción */}
             <div>
-              <span className="text-3xl font-extrabold" style={{ color: "#C49A5A" }}>
-                ${finalPrice.toFixed(2)}
-              </span>
-              <span className="text-sm ml-1.5 font-medium" style={{ color: "#8B7D6B" }}>MXN</span>
+              <h2 className="text-lg sm:text-xl md:text-[22px] font-extrabold tracking-tight text-[#26302B] leading-snug">
+                {product.name}
+              </h2>
+
+              <div className="flex items-baseline flex-wrap gap-x-2 gap-y-1 mt-1">
+                <span className="text-2xl sm:text-[28px] font-extrabold text-[#26302B] tracking-tight tabular-nums">
+                  ${formattedUnitPrice}
+                </span>
+                <span className="text-xs font-bold text-[#8B7D6B]">MXN</span>
+                {quantity > 1 && (
+                  <span className="text-[11px] font-bold px-2 py-0.5 rounded-lg bg-[#EBF0EC] text-[#356847] tabular-nums">
+                    Subtotal: ${formattedSubtotal}
+                  </span>
+                )}
+              </div>
+
               {product.maxPrice > product.minPrice && (
-                <p className="text-xs mt-0.5" style={{ color: "#8B7D6B" }}>
+                <p className="text-[11px] mt-0.5 text-[#8B7D6B]">
                   Precios desde ${product.minPrice.toFixed(2)} hasta ${product.maxPrice.toFixed(2)} MXN
                 </p>
               )}
-            </div>
 
-            {/* Descripción */}
-            {product.description && (
-              <p className="text-xs leading-relaxed" style={{ color: "#8B7D6B" }}>
-                {product.description}
-              </p>
-            )}
-
-            {/* 1. Selector de Color */}
-            {product.availableColors.length > 0 && (
-              <div>
-                <p className="text-xs font-bold mb-2.5" style={{ color: "#26302B" }}>
-                  1. Color:{" "}
-                  <span className="font-normal text-[#556B5D] font-bold">{currentColor}</span>
-                </p>
-                <div className="flex flex-wrap gap-2">
-                  {product.availableColors.map((color) => (
-                    <button
-                      key={color}
-                      onClick={() => handleColorChange(color)}
-                      className="flex items-center gap-2 px-3.5 py-2 rounded-full text-xs font-bold border-2 transition-all cursor-pointer"
-                      style={
-                        currentColor === color
-                          ? { borderColor: "#556B5D", backgroundColor: "#EEF3EE", color: "#26302B" }
-                          : { borderColor: "#E4DDD1", backgroundColor: "white", color: "#26302B" }
-                      }
-                    >
-                      {color}
-                      {currentColor === color && (
+              {/* Fichas informativas compactas cuando color o manga tienen una sola opción */}
+              {((!hasMultipleColors && currentColor) || (!hasMultipleSleeves && currentSleeve)) && (
+                <div className="flex flex-wrap items-center gap-1.5 pt-2.5">
+                  {!hasMultipleColors && currentColor && (
+                    <span className="bg-[#FAF7F2] border border-[#E4DDD1] text-[#26302B] text-[11px] font-bold px-2.5 py-1 rounded-full inline-flex items-center gap-1.5">
+                      {singleColorHex && (
                         <span
-                          className="w-2 h-2 rounded-full shrink-0"
-                          style={{ backgroundColor: "#556B5D" }}
+                          aria-hidden="true"
+                          className="w-2.5 h-2.5 rounded-full border border-black/20 shrink-0"
+                          style={{ backgroundColor: singleColorHex }}
                         />
                       )}
-                    </button>
-                  ))}
+                      <span>Color: {currentColor}</span>
+                    </span>
+                  )}
+                  {!hasMultipleSleeves && currentSleeve && (
+                    <span className="bg-[#FAF7F2] border border-[#E4DDD1] text-[#26302B] text-[11px] font-bold px-2.5 py-1 rounded-full inline-flex items-center gap-1.5">
+                      <Shirt className="w-3 h-3 text-[#C49A5A] shrink-0" />
+                      <span>{currentSleeve}</span>
+                    </span>
+                  )}
                 </div>
-              </div>
+              )}
+            </div>
+
+            {/* 3) Descripción */}
+            {product.description && (
+              <p className="text-xs leading-relaxed text-[#6E6254]">{product.description}</p>
             )}
 
-            {/* 2. Selector de Tipo de Manga (Corta / Larga) */}
-            {availableSleeves.length > 0 && (
+            {/* 4) Selector interactivo de Color (solo si hay 2+ colores) */}
+            {hasMultipleColors && (
               <div>
-                <p className="text-xs font-bold mb-2.5" style={{ color: "#26302B" }}>
-                  2. Tipo de Manga:{" "}
-                  <span className="font-normal text-[#556B5D] font-bold">{currentSleeve}</span>
+                <p className="text-xs font-extrabold uppercase tracking-wider text-[#26302B] mb-2">
+                  Color
+                  {currentColor && (
+                    <span className="text-xs font-bold normal-case tracking-normal text-[#556B5D] ml-1.5">
+                      · {currentColor}
+                    </span>
+                  )}
                 </p>
                 <div className="flex flex-wrap gap-2">
-                  {availableSleeves.map((slv) => (
-                    <button
-                      key={slv}
-                      onClick={() => handleSleeveChange(slv)}
-                      className="px-4 py-2 rounded-xl text-xs font-bold border-2 transition-all cursor-pointer"
-                      style={
-                        currentSleeve === slv
-                          ? { borderColor: "#26302B", backgroundColor: "#26302B", color: "white" }
-                          : { borderColor: "#E4DDD1", backgroundColor: "white", color: "#26302B" }
-                      }
-                    >
-                      {slv}
-                    </button>
-                  ))}
+                  {product.availableColors.map((color) => {
+                    const hex = resolveColorHex(color, colorOptions);
+                    const isActive = currentColor === color;
+                    return (
+                      <button
+                        key={color}
+                        type="button"
+                        onClick={() => handleColorChange(color)}
+                        className={`px-3 py-1.5 rounded-full text-xs font-bold border transition-all inline-flex items-center gap-1.5 cursor-pointer ${
+                          isActive
+                            ? "border-[#556B5D] bg-[#EEF3EE] text-[#26302B] ring-1 ring-[#556B5D]"
+                            : "border-[#E4DDD1] bg-white text-[#26302B] hover:border-[#C49A5A]"
+                        }`}
+                      >
+                        {hex && (
+                          <span
+                            aria-hidden="true"
+                            className="w-3 h-3 rounded-full border border-black/20 shrink-0"
+                            style={{ backgroundColor: hex }}
+                          />
+                        )}
+                        <span>{color}</span>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             )}
 
-            {/* 3. Selector de Talla */}
+            {/* 5) Selector interactivo de Tipo de Manga (solo si hay 2+ mangas) */}
+            {hasMultipleSleeves && (
+              <div>
+                <p className="text-xs font-extrabold uppercase tracking-wider text-[#26302B] mb-2">
+                  Tipo de manga
+                  {currentSleeve && (
+                    <span className="text-xs font-bold normal-case tracking-normal text-[#556B5D] ml-1.5">
+                      · {currentSleeve}
+                    </span>
+                  )}
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {availableSleeves.map((slv) => {
+                    const isActive = currentSleeve === slv;
+                    return (
+                      <button
+                        key={slv}
+                        type="button"
+                        onClick={() => handleSleeveChange(slv)}
+                        className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                          isActive
+                            ? "bg-[#26302B] text-white border-[#26302B] shadow-2xs"
+                            : "bg-white text-[#26302B] border-[#E4DDD1] hover:border-[#556B5D]"
+                        }`}
+                      >
+                        {slv}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* 6) Selector de Talla estilo tienda de moda */}
             <div>
-              <div className="flex items-center justify-between mb-2.5">
-                <p className="text-xs font-bold" style={{ color: "#26302B" }}>
-                  3. Talla ({currentColor}{currentSleeve ? ` · ${currentSleeve}` : ""}):{" "}
-                  <span className="font-normal text-[#556B5D] font-bold">{currentSize}</span>
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <p className="text-xs font-extrabold uppercase tracking-wider text-[#26302B]">
+                  Talla
+                  {currentSize && (
+                    <span className="text-xs font-bold normal-case tracking-normal text-[#556B5D] ml-1.5">
+                      · {currentSize}
+                    </span>
+                  )}
                 </p>
                 <button
-                  onClick={() => setShowSizeGuide(!showSizeGuide)}
-                  className="text-[11px] font-bold underline underline-offset-2 cursor-pointer"
-                  style={{ color: "#C49A5A" }}
+                  type="button"
+                  onClick={() => setShowSizeGuide((prev) => !prev)}
+                  className="inline-flex items-center gap-1 text-[11px] font-bold text-[#9A7234] hover:text-[#26302B] underline underline-offset-2 transition-colors cursor-pointer"
                 >
-                  Guía de Tallas
+                  <Ruler className="w-3.5 h-3.5" />
+                  <span>Guía de tallas</span>
                 </button>
               </div>
 
               {availableSizes.length === 0 ? (
-                <p
-                  className="text-xs px-3 py-2 rounded-xl border"
-                  style={{ color: "#B85450", backgroundColor: "#FEF5F5", borderColor: "#F5CACA" }}
-                >
+                <p className="text-xs px-3 py-2 rounded-xl border text-[#A14A46] bg-[#FAEAEA] border-[#E7B7B2]">
                   Sin tallas disponibles en esta combinación.
                 </p>
               ) : (
-                <div className="flex flex-wrap gap-2">
+                <div
+                  className={
+                    hasLongSizeLabels
+                      ? "grid grid-cols-3 sm:grid-cols-4 gap-2"
+                      : "grid grid-cols-5 sm:grid-cols-6 gap-2"
+                  }
+                >
                   {availableSizes.map((size) => {
                     const variantForSize = product.variants.find(
                       (v) =>
@@ -495,29 +750,27 @@ export function ProductDetailModal({
                     return (
                       <button
                         key={size}
-                        onClick={() => { if (!isSoldOut) setSelectedSize(size); }}
+                        type="button"
+                        onClick={() => {
+                          if (!isSoldOut) setSelectedSize(size);
+                        }}
                         disabled={isSoldOut}
-                        title={isSoldOut ? "Sin existencias" : undefined}
-                        className="min-w-[48px] h-12 px-3 text-sm font-extrabold rounded-xl border-2 transition-all flex flex-col items-center justify-center gap-0.5"
-                        style={
+                        title={isSoldOut ? `Talla ${size} agotada` : `Talla ${size}`}
+                        aria-label={isSoldOut ? `Talla ${size} agotada` : `Talla ${size}`}
+                        className={`h-10 sm:h-11 rounded-xl text-xs sm:text-sm font-extrabold relative overflow-hidden flex items-center justify-center transition-all ${
                           isSoldOut
-                            ? {
-                                borderColor: "#DDD9D0",
-                                backgroundColor: "#F5F3F0",
-                                color: "#B8B0A8",
-                                cursor: "not-allowed",
-                                opacity: 0.55,
-                              }
+                            ? "bg-[#F5F2EC] text-[#B8B0A4] border border-[#E8E2D8] cursor-not-allowed"
                             : isSelected
-                            ? { borderColor: "#556B5D", backgroundColor: "#556B5D", color: "white", cursor: "pointer" }
-                            : { borderColor: "#E4DDD1", backgroundColor: "white", color: "#26302B", cursor: "pointer" }
-                        }
+                            ? "bg-[#26302B] text-white border-2 border-[#26302B] shadow-xs cursor-pointer"
+                            : "bg-white text-[#26302B] border border-[#DCD4C6] hover:border-[#556B5D] hover:bg-[#FAF7F2] cursor-pointer"
+                        }`}
                       >
                         <span>{size}</span>
                         {isSoldOut && (
-                          <span className="text-[8px] font-bold uppercase tracking-wide" style={{ color: "#B8B0A8" }}>
-                            Agotada
-                          </span>
+                          <span
+                            aria-hidden="true"
+                            className="pointer-events-none absolute w-[140%] h-[1.5px] bg-[#CFC7BA] -rotate-25"
+                          />
                         )}
                       </button>
                     );
@@ -525,123 +778,112 @@ export function ProductDetailModal({
                 </div>
               )}
 
-              {/* Guía de Tallas Colapsable */}
+              {hasAnySoldOutSize && (
+                <p className="text-[10px] text-[#8B7D6B] mt-1.5">
+                  Las tallas tachadas están agotadas temporalmente.
+                </p>
+              )}
+
+              {/* Guía de tallas desplegable en cuadrícula limpia */}
               {showSizeGuide && (
-                <div
-                  className="mt-3 p-3 rounded-xl text-xs leading-relaxed border"
-                  style={{ backgroundColor: "#FAF7F2", borderColor: "#E4DDD1", color: "#8B7D6B" }}
-                >
-                  <p className="font-bold mb-1" style={{ color: "#26302B" }}>Guía de Tallas Guayabera</p>
-                  <p>Talla 36 = Pecho 92cm | Talla 38 = Pecho 97cm | Talla 40 = Pecho 102cm</p>
-                  <p>Talla 42 = Pecho 107cm | Talla 44 = Pecho 112cm | Talla 46 = Pecho 117cm</p>
-                  <p className="mt-1 font-medium" style={{ color: "#C49A5A" }}>
-                    ¿Dudas? Contáctanos por WhatsApp para asesoría personalizada.
+                <div className="mt-2.5 p-3 rounded-2xl border bg-[#FAF7F2] border-[#E4DDD1]">
+                  <p className="text-[11px] font-extrabold text-[#26302B] mb-2">
+                    Medidas aproximadas de pecho
+                  </p>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                    {SIZE_GUIDE_ITEMS.map((row) => (
+                      <div
+                        key={row.size}
+                        className="px-2.5 py-1.5 rounded-lg bg-white border border-[#EAE3D7] text-[11px] flex items-center justify-between gap-1"
+                      >
+                        <span className="font-extrabold text-[#26302B]">Talla {row.size}</span>
+                        <span className="font-medium text-[#6E6254]">{row.chest}</span>
+                      </div>
+                    ))}
+                  </div>
+                  <p className="mt-2 text-[10px] font-medium text-[#9A7234]">
+                    ¿Dudas con tu talla? Escríbenos por WhatsApp para asesorarte.
                   </p>
                 </div>
               )}
             </div>
-
-            {/* Disponibilidad con cantidad exacta por talla */}
-            <div
-              className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl"
-              style={{
-                backgroundColor: isOutOfStock ? "#FEF5F5" : isLowStock ? "#FBF4E8" : "#F0F7F3",
-                borderLeft: `3px solid ${isOutOfStock ? "#B85450" : isLowStock ? "#C49A5A" : "#3F7D58"}`,
-              }}
-            >
-              <ShieldCheck
-                className="w-4 h-4 shrink-0"
-                style={{ color: isOutOfStock ? "#B85450" : isLowStock ? "#C49A5A" : "#3F7D58" }}
-              />
-              <span
-                className="text-xs font-bold"
-                style={{ color: isOutOfStock ? "#B85450" : isLowStock ? "#C49A5A" : "#3F7D58" }}
-              >
-                {isOutOfStock
-                  ? "Agotado en esta combinación"
-                  : isLowStock
-                  ? `Solo ${currentStock} pieza${currentStock !== 1 ? "s" : ""} disponible${currentStock !== 1 ? "s" : ""} en esta talla`
-                  : `${currentStock} pieza${currentStock !== 1 ? "s" : ""} disponible${currentStock !== 1 ? "s" : ""} en esta talla`}
-              </span>
-            </div>
           </div>
 
-          <div
-            className="p-3 sm:p-5 border-t space-y-2.5 sm:space-y-3 bg-white shrink-0 shadow-lg"
-            style={{ borderColor: "#EDE7DA" }}
-          >
-            {/* Selector de Cantidad */}
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold" style={{ color: "#26302B" }}>Cantidad:</span>
-              <div
-                className="flex items-center gap-1 p-1 rounded-xl"
-                style={{ backgroundColor: "#FAF7F2", border: "1px solid #E4DDD1" }}
-              >
+          {/* ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+              PIE FIJO COMPACTO DE ALTA CONVERSIÓN
+          ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ */}
+          <div className="px-4 pt-3 pb-[max(0.875rem,env(safe-area-inset-bottom))] sm:px-5 sm:py-4 border-t border-[#EAE3D7] bg-white shrink-0 space-y-2 shadow-[0_-6px_20px_rgba(38,48,43,0.06)]">
+            {tenantId === AVARIS_TENANT_ID && (
+              <PublicCheckout
+                tenantId={tenantId}
+                items={selectedItem && !isOutOfStock && !addedSuccess ? [selectedItem] : []}
+                direct
+                blockedReason={
+                  selectedItem && !isOutOfStock && !addedSuccess
+                    ? quantity > currentStock
+                      ? "Reduce la cantidad a las piezas disponibles."
+                      : quantity > MAX_CHECKOUT_ITEM_QUANTITY
+                      ? `Puedes comprar hasta ${MAX_CHECKOUT_ITEM_QUANTITY} piezas de esta variante en un pedido.`
+                      : undefined
+                    : undefined
+                }
+              />
+            )}
+
+            {/* Fila 1: Stepper de cantidad + Botón principal Agregar al Pedido */}
+            <div className="flex items-center gap-2.5">
+              <div className="h-11 px-1 rounded-xl bg-[#FAF7F2] border border-[#E4DDD1] flex items-center shrink-0">
                 <button
                   type="button"
                   aria-label="Reducir cantidad"
                   onClick={() => setQuantity((q) => Math.max(1, q - 1))}
-                  className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-white font-bold flex items-center justify-center shadow-xs cursor-pointer"
-                  style={{ color: "#26302B" }}
+                  className="w-8 h-9 rounded-lg hover:bg-white text-[#26302B] flex items-center justify-center transition-colors cursor-pointer"
                 >
-                  <Minus className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
+                  <Minus className="w-3.5 h-3.5" />
                 </button>
-                <span className="font-bold text-xs sm:text-sm font-mono px-2.5 min-w-[28px] text-center" style={{ color: "#26302B" }}>
+                <span className="min-w-[28px] text-center font-extrabold text-xs sm:text-sm text-[#26302B] tabular-nums">
                   {quantity}
                 </span>
                 <button
                   type="button"
                   aria-label="Aumentar cantidad"
                   onClick={() => setQuantity((q) => Math.min(isOutOfStock ? 1 : 99, q + 1))}
-                  className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg text-white font-bold flex items-center justify-center shadow-xs cursor-pointer"
-                  style={{ backgroundColor: "#556B5D" }}
+                  className="w-8 h-9 rounded-lg hover:bg-white text-[#26302B] flex items-center justify-center transition-colors cursor-pointer"
                 >
-                  <Plus className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
+                  <Plus className="w-3.5 h-3.5" />
                 </button>
               </div>
-            </div>
 
-            {/* Botones de Acción */}
-            {tenantId === AVARIS_TENANT_ID && (
-              <PublicCheckout
-                tenantId={tenantId}
-                items={selectedItem && !isOutOfStock && !addedSuccess ? [selectedItem] : []}
-                direct
-                blockedReason={selectedItem && !isOutOfStock && !addedSuccess
-                  ? quantity > currentStock ? "Reduce la cantidad a las piezas disponibles."
-                    : quantity > MAX_CHECKOUT_ITEM_QUANTITY ? `Puedes comprar hasta ${MAX_CHECKOUT_ITEM_QUANTITY} piezas de esta variante en un pedido.` : undefined
-                  : undefined}
-              />
-            )}
-            <div className="flex flex-col sm:flex-row gap-2">
               <button
+                type="button"
                 onClick={handleAddToCartClick}
                 disabled={isOutOfStock || !matchingVariant || addedSuccess}
-                className="flex-1 flex items-center justify-center gap-2 py-2.5 sm:py-3 px-4 rounded-xl text-xs font-bold text-white transition-all shadow-md active:scale-98 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                className="flex-1 h-11 px-4 rounded-xl text-xs sm:text-sm font-extrabold text-white flex items-center justify-center gap-2 shadow-sm transition-all active:scale-[0.99] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 style={{ backgroundColor: addedSuccess ? "#3F7D58" : "#26302B" }}
               >
                 {addedSuccess ? (
                   <>
-                    <CheckCircle className="w-4 h-4 text-white" />
-                    ¡Agregado al Pedido!
+                    <CheckCircle className="w-4 h-4 text-white shrink-0" />
+                    <span>¡Agregado al Pedido!</span>
                   </>
                 ) : (
                   <>
-                    <ShoppingBag className="w-4 h-4" />
-                    Agregar al Pedido
+                    <ShoppingBag className="w-4 h-4 shrink-0" />
+                    <span>Agregar al Pedido</span>
                   </>
                 )}
               </button>
-
-              <button
-                onClick={handleSendWhatsApp}
-                className="flex items-center justify-center gap-2 py-3 px-4 rounded-xl text-xs font-bold text-white transition-all shadow-md active:scale-98 cursor-pointer"
-                style={{ backgroundColor: "#25D366" }}
-              >
-                <MessageCircle className="w-4 h-4" />
-                Pedir por WhatsApp
-              </button>
             </div>
+
+            {/* Fila 2: WhatsApp estilizado */}
+            <button
+              type="button"
+              onClick={handleSendWhatsApp}
+              className="w-full h-10 rounded-xl text-xs font-bold bg-[#EBF7F0] hover:bg-[#DCF2E5] text-[#186A3B] border border-[#A8DFC0] flex items-center justify-center gap-2 transition-all active:scale-[0.99] cursor-pointer"
+            >
+              <MessageCircle className="w-4 h-4 text-[#1FA855] shrink-0" />
+              <span>Pedir por WhatsApp</span>
+            </button>
           </div>
         </div>
       </div>

@@ -1486,6 +1486,7 @@ function PublicCatalogContent({ slug }: { slug: string }) {
         tenantName={tenantInfo?.name}
         tenantWhatsapp={tenantInfo?.whatsapp || tenantInfo?.phone}
         onAddToCart={handleAddToCart}
+        colorOptions={filterOptions.colores}
       />
 
       <LastOrderLink tenantId={tenantInfo?.id} />
