@@ -44,7 +44,7 @@ Las variables particulares del piloto están en [frontend/betel-test.env.example
 - [schema_completo.sql](backend/supabase/schema_completo.sql) se ejecuta en una transacción y aborta si ya existe `public.tenants`. Úsalo para una base vacía. En una base existente, revisa el esquema y el historial antes de aplicar una migración incremental.
 - Las migraciones de [backend/supabase/migrations/](backend/supabase/migrations/) incluyen 014 para push, 017 para compatibilidad de ventas en un esquema legado, 018 y 020 para reparaciones, 021 para keepalive, 022 para el rol comprador y 023–026 para las integraciones de pago de prueba. Comprueba cuáles existen en la base concreta. La 017 se escribió para un esquema legado específico.
 - El alta pública en [auth.service.ts](frontend/src/services/auth.service.ts) crea empresa, configuración, plan, cuenta Auth y perfil mediante peticiones separadas. Con la confirmación de correo activada, `signUp` puede devolver un usuario sin sesión y el alta del perfil puede fallar por RLS. Si el despliegue ofrece registro inmediato, revisa que el proveedor Email y el registro estén habilitados y que la configuración de confirmación coincida con ese flujo. Queda pendiente endurecer el alta para evitar empresas o cuentas parciales. Para agregar integrantes a una empresa existente, el panel usa [la API de administración de usuarios](frontend/src/app/api/admin/users/route.ts).
-- El [workflow de keepalive](.github/workflows/supabase-keepalive.yml) llama `public.keepalive()` los lunes y jueves a las 15:17 UTC. Usa el secreto `SUPABASE_KEEPALIVE_PROJECTS` con URL y clave pública por proyecto. La función comprueba acceso sin crear registros de negocio. [Guía de keepalive](backend/supabase/GUIA_KEEPALIVE_SUPABASE.md).
+- El [workflow de keepalive](.github/workflows/supabase-keepalive.yml) llama `public.keepalive()` los lunes y jueves a las 15:17 UTC. Usa el secreto `SUPABASE_KEEPALIVE_PROJECTS` con URL y clave pública por proyecto. La función comprueba acceso sin crear registros de negocio. [Guía de keepalive](backend/supabase/docs/GUIA_KEEPALIVE_SUPABASE.md).
 
 ## Cotizaciones de Dzib
 
@@ -60,7 +60,7 @@ Puntos de entrada: [quotes.service.ts](frontend/src/services/quotes.service.ts),
 
 Guayaberas Betel (`guayaberas-betel`, tenant `98cb8d7c-202e-4cf0-857f-601abfe6b5ac`) se copió en octubre desde la base compartida a una propia. La verificación histórica reportó 1,855 registros de negocio, 1,028 piezas, dos cuentas Auth, 182 archivos de Storage copiados y 260 referencias de imágenes actualizadas. Esa comprobación midió conteos, inventario, usuarios y referencias. El logo de la empresa y la sincronización de cambios posteriores al corte quedaron fuera de la validación completa.
 
-La [guía de separación de una tienda](backend/supabase/GUIA_BASE_NUEVA_Y_MIGRACION.md) describe cómo migrar un solo tenant, conservar IDs, relaciones, historial, folios e importes, y trasladar Auth y archivos de Storage. El [migrador](backend/supabase/migrate-betel.mjs) y el [verificador](backend/supabase/tests/verify-betel-migration.mjs) sirven como referencia de esa copia. Mantén el destino existente fuera de una nueva importación y revisa URLs de imágenes, logo, suscripciones push y acceso de usuarios si se retoma el caso.
+La [guía de separación de una tienda](backend/supabase/docs/GUIA_BASE_NUEVA_Y_MIGRACION.md) describe cómo migrar un solo tenant, conservar IDs, relaciones, historial, folios e importes, y trasladar Auth y archivos de Storage. Mantén el destino existente fuera de una nueva importación y revisa URLs de imágenes, logo, suscripciones push y acceso de usuarios si se retoma el caso.
 
 ### Piloto de pagos y envíos
 
@@ -70,11 +70,11 @@ El catálogo ficticio `/catalogo/betel-pruebas` usa otro tenant (`11111111-1111-
 - **Código local revisado el 2 de diciembre.** `/pagos-prueba` y `/pedidos-prueba` usan `/api/admin/test-checkout`. La conexión desde el panel requiere la migración 026 y `BETEL_TEST_CREDENTIAL_KEY` en el servidor. El servidor verifica al vendedor de prueba y cifra las credenciales. Sigue aceptando las variables de entorno de prueba cuando falta una conexión guardada. El panel permite verificar cobros y gestionar envíos tras confirmar el pago.
 - **Validación pendiente en el despliegue.** Confirmar la versión publicada, si la 026 ya se aplicó y si existe conexión activa. Comprobar la llegada de un webhook firmado, compras aprobadas y rechazadas, reservas y su efecto sobre ventas y stock. El endpoint `/api/test-checkout/reconcile` queda disponible para un programador externo con el secreto correspondiente.
 
-La [guía de Betel Pruebas](backend/supabase/BETEL_PRUEBAS.md) contiene instalación, variables y casos de aceptación. La [preparación histórica de OAuth](backend/supabase/MERCADO_PAGO_SANDBOX.md) documenta el experimento anterior a este piloto.
+La [guía de Betel Pruebas](backend/supabase/docs/BETEL_PRUEBAS.md) contiene instalación, variables y casos de aceptación.
 
-El [procedimiento para activar la tienda oficial de Betel](backend/supabase/BETEL_PRODUCCION.md) cubre la migración 027, la conexión con la cuenta real y la compra controlada. La instalación de cobros oficiales inicia pausada.
+El [procedimiento para activar la tienda oficial de Betel](backend/supabase/docs/BETEL_PRODUCCION.md) cubre la migración 027, la conexión con la cuenta real y la compra controlada. La instalación de cobros oficiales inicia pausada.
 
-La [guía de cobros para Avaris](backend/supabase/AVARIS_PRODUCCION.md) cubre la migración 028 y la conexión de su tienda con Mercado Pago. Avaris tiene rutas propias de administración, cobro y notificaciones dentro del mismo despliegue.
+La [guía de cobros para Avaris](backend/supabase/docs/AVARIS_PRODUCCION.md) cubre la migración 028 y la conexión de su tienda con Mercado Pago. Avaris tiene rutas propias de administración, cobro y notificaciones dentro del mismo despliegue.
 
 ## Verificación local y CI
 
@@ -92,10 +92,4 @@ Además, el workflow [verificacion.yml](.github/workflows/verificacion.yml) ejec
 
 - [034_fase1_seguridad_p0.sql](backend/supabase/migrations/034_fase1_seguridad_p0.sql): Cierra lectura anónima masiva de `cotizaciones` (reemplazada por `get_public_quote(uuid)`) y elimina políticas `INSERT` abiertas.
 - [035_fase2_integridad_p1.sql](backend/supabase/migrations/035_fase2_integridad_p1.sql): Agrega `complete_pos_sale` (POS atómico universal para Dzib y tiendas estándar), `create_atomic_transfer` y descuenta `checkout_reservations` en el POS de Betel/Avaris.
-- [CONTINUIDAD_Y_RESPALDOS.md](backend/supabase/CONTINUIDAD_Y_RESPALDOS.md): Guía de planes comerciales, respaldos de BD/Storage, simulacro de restauración y checklist de salida a producción.
-
-## Referencias de diseño
-
-- [Requisitos originales](Documento_Maestro_Requisitos_Sistema_Guayaberas.md) conserva el alcance inicial y las reglas planteadas para el negocio.
-- [Plan de desarrollo](PLAN_DESARROLLO.md) conserva las etapas y decisiones iniciales. Los estados de avance allí corresponden a ese plan histórico.
-- [Esquema de base de datos](DATABASE_SCHEMA.md) documenta el modelo inicial. Para nombres, columnas y contratos actuales, consulta el SQL del repositorio y el esquema real del despliegue.
+- [CONTINUIDAD_Y_RESPALDOS.md](backend/supabase/docs/CONTINUIDAD_Y_RESPALDOS.md): Guía de planes comerciales, respaldos de BD/Storage, simulacro de restauración y checklist de salida a producción.

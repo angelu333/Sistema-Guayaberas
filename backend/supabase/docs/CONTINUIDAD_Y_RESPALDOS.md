@@ -1,6 +1,6 @@
 # Continuidad, Respaldos y Salida a Producción — Guayabera Manager
 
-Documento operativo para los **dos despliegues** del repositorio (**Guayaberas Dzib** y **Guayaberas Betel + Avaris Moda Atemporal**), conforme a las secciones 3, 5 y 8 de [AGENTS.md](../../AGENTS.md).
+Documento operativo para los **dos despliegues** del repositorio (**Guayaberas Dzib** y **Guayaberas Betel + Avaris Moda Atemporal**), conforme a las secciones 3, 5 y 8 de [AGENTS.md](../../../AGENTS.md).
 
 ## 1. Inventario de Entornos y Planes Comerciales
 
@@ -38,7 +38,7 @@ Completar y aprobar con cada cliente antes de declarar cobertura de continuidad:
 
 ## 5. Lista de Verificación Previa a Publicar (por versión)
 
-- [ ] CI en GitHub Actions ([verificacion.yml](../../.github/workflows/verificacion.yml)) en verde (`tsc`, `npm test`, PGlite y `next build`).
+- [ ] CI en GitHub Actions ([verificacion.yml](../../../.github/workflows/verificacion.yml)) en verde (`tsc`, `npm test`, PGlite y `next build`).
 - [ ] Variables obligatorias comprobadas en Vercel (`NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, y secretos de Mercado Pago donde aplique).
 - [ ] Migraciones pendientes aplicadas en el orden acordado (`035` antes del frontend de Fase 2; `034` después del frontend de Fase 1).
 - [ ] Plan comercial activo en Vercel y Supabase (sin uso comercial sobre plan Hobby).

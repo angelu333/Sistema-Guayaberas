@@ -180,7 +180,7 @@ async function setupBase(db) {
       [betelTenant, varId, locId]
     );
 
-    await db.exec(sqlFile("INSTALAR_BETEL_PRUEBAS.sql"));
+    await db.exec(sqlFile("betel-pruebas/INSTALAR_BETEL_PRUEBAS.sql"));
     await db.exec(sqlFile("migrations/027_checkout_betel_produccion.sql"));
     await db.exec(sqlFile("migrations/035_fase2_integridad_p1.sql"));
 

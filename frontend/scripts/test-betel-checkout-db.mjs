@@ -71,12 +71,12 @@ try {
   const realLocation=(await db.query("SELECT id FROM public.ubicaciones WHERE tenant_id=$1 LIMIT 1",[realTenant])).rows[0].id;
   await db.query("INSERT INTO public.movimientos_inventario(tenant_id,variant_id,location_id,type,quantity) VALUES($1,$2,$3,'ENTRADA',2)",[realTenant,realVariant,realLocation]);
   const snapshot = await db.query("SELECT row_to_json(t) AS tenant FROM public.tenants t WHERE id=$1",[realTenant]);
-  const preflight=await db.query(sqlFile("betel_checkout_preflight.sql"));
+  const preflight=await db.query(sqlFile("betel-pruebas/betel_checkout_preflight.sql"));
   assert.equal(preflight.rows.length,6);
   assert.deepEqual(preflight.rows.find((row)=>row.revision==="06_instalacion").detalle,{
     checkout_instalado:false,tienda_ficticia_existe:false,betel_esperado_encontrado:true,
   });
-  await db.exec(sqlFile("INSTALAR_BETEL_PRUEBAS.sql"));
+  await db.exec(sqlFile("betel-pruebas/INSTALAR_BETEL_PRUEBAS.sql"));
   await db.exec(sqlFile("migrations/025_pos_atomico_betel_pruebas.sql"));
   await db.exec(sqlFile("migrations/026_conexion_mercado_pago_prueba.sql"));
   await db.exec(sqlFile("migrations/027_checkout_betel_produccion.sql"));

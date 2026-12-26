@@ -6,7 +6,7 @@ Antes de publicar, pídele al titular de la cuenta real que abra **Mercado Pago 
 
 ## Publicar la preparación
 
-1. En Supabase, confirma que estás en el proyecto donde existe la tienda oficial. Ejecuta [la migración 027](migrations/027_checkout_betel_produccion.sql) después del instalador de Betel Pruebas. Si ya instalaste el piloto, conserva sus migraciones y datos.
+1. En Supabase, confirma que estás en el proyecto donde existe la tienda oficial. Ejecuta [la migración 027](../migrations/027_checkout_betel_produccion.sql) después del instalador de Betel Pruebas. Si ya instalaste el piloto, conserva sus migraciones y datos.
 2. En Vercel, configura las siguientes variables del servidor para Production y publica la versión nueva. Usa el origen oficial sin ruta, por ejemplo `https://guayaberas-betel.vercel.app`.
 
    | Variable | Valor |

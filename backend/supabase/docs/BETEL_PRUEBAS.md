@@ -61,20 +61,20 @@ la integracion central.
 1. Confirmar en Vercel el proyecto y dominio que ya usa Betel. Comprobar que
    sus variables de Supabase corresponden a su base actual. El nuevo proyecto
    llamado “Pruebas sistema” queda fuera de esta instalacion.
-2. Ejecutar `betel_checkout_preflight.sql` en el SQL Editor de la base actual
+2. Ejecutar `../betel-pruebas/betel_checkout_preflight.sql` en el SQL Editor de la base actual
    de Betel. Revisar las columnas y el trigger de inventario. Disponer de
    respaldo antes de cambiar las funciones compartidas.
    La consulta devuelve seis filas en un solo resultado. Usar **Export** para
    compartir el resultado completo y poder revisar tambien los detalles.
-3. Ejecutar `INSTALAR_BETEL_PRUEBAS.sql` completo. Este instalador incremental
+3. Ejecutar `../betel-pruebas/INSTALAR_BETEL_PRUEBAS.sql` completo. Este instalador incremental
    incluye la migracion 024 y los productos ficticios en una transaccion.
    Comprueba el UUID y slug de Betel antes de crear la tienda. Si encuentra una
    instalacion previa o un esquema incompatible, la transaccion se revierte.
-   **Nunca ejecutar `schema_completo.sql` en esta base existente.**
+   **Nunca ejecutar `../schema_completo.sql` en esta base existente.**
 4. En Authentication → Users de Supabase, crear una cuenta nueva de prueba,
    confirmar su correo y elegir una contraseña exclusiva. Usar un correo
    distinto al del administrador real de Betel.
-5. En `vincular_admin_betel_pruebas.sql`, sustituir el correo de ejemplo por
+5. En `../betel-pruebas/vincular_admin_betel_pruebas.sql`, sustituir el correo de ejemplo por
    el de la cuenta nueva y ejecutar. El script rechaza cuentas que ya tienen
    empresa. Copiar el UUID que devuelve para `BETEL_TEST_ADMIN_IDS`.
 6. Agregar al proyecto actual de Vercel las variables de
@@ -83,7 +83,7 @@ la integracion central.
    `BETEL_TEST_SECRET` y `BETEL_TEST_CRON_SECRET`. El origen debe coincidir con
    el dominio HTTPS que abrira Betel. Mantener el secreto de seguimiento
    mientras existan pedidos para que sus enlaces sigan funcionando.
-   Ejecutar tambien `migrations/025_pos_atomico_betel_pruebas.sql` completo
+   Ejecutar tambien `../migrations/025_pos_atomico_betel_pruebas.sql` completo
    en la misma base. Evita ventas incompletas si el POS intenta consumir una
    pieza reservada por internet. Los pagos de prueba permanecen desactivados
    hasta instalar esta proteccion.

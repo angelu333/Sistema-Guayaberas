@@ -1,6 +1,6 @@
 # Base nueva y separación de una tienda
 
-El archivo `schema_completo.sql` es una instalación para una base vacía. No es
+El archivo `../schema_completo.sql` es una instalación para una base vacía. No es
 una actualización de producción. Aborta si encuentra `public.tenants` y ejecuta
 la instalación en una transacción. No ejecutar luego las migraciones históricas
 001–017: representan versiones anteriores y algunas contienen nombres antiguos.

@@ -23,7 +23,7 @@ const tenantId = "11111111-1111-4111-8111-11111111be7e";
 const variantId = "c7b467c3-c3fa-43a3-85d1-e18557654593";
 const productId = randomUUID();
 const token = "p".repeat(43);
-const photo = "/products/valladolid.jpg";
+const photo = "/icons/icon-512x512.png";
 const title = "Guayabera Valladolid";
 const buyer = {
   name: "Ana Hernández", email: "ana@example.com", phone: "9991234567", postalCode: "97000",

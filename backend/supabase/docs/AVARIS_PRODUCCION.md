@@ -1,6 +1,6 @@
 # Cobros en línea para Avaris Moda Atemporal
 
-Avaris usa el catálogo [Avaris Moda Atemporal](https://guayaberas-betel.vercel.app/catalogo/avaris-moda-atemporal) y sus propios pedidos, ventas e inventario. La [migración 028](migrations/028_checkout_avaris_produccion.sql) instala su configuración con el cobro apagado. La conexión de Guayaberas Betel sigue en sus rutas originales.
+Avaris usa el catálogo [Avaris Moda Atemporal](https://guayaberas-betel.vercel.app/catalogo/avaris-moda-atemporal) y sus propios pedidos, ventas e inventario. La [migración 028](../migrations/028_checkout_avaris_produccion.sql) instala su configuración con el cobro apagado. La conexión de Guayaberas Betel sigue en sus rutas originales.
 
 ## Preparación del servidor
 
@@ -23,7 +23,7 @@ En el proyecto compartido, la tarea `avaris-revisar-pedidos` quedó activa en Su
 
 ## Correos de compra y envío
 
-La migración [029](migrations/029_avaris_order_emails.sql) agrega la paquetería al pedido y deja los avisos apagados. El correo de compra se prepara al confirmar el pago y registrar la venta. En **Pedidos y envíos**, Avaris selecciona la paquetería y captura la guía al marcar un pedido como enviado. Si el transportista está en la lista, el correo y el pedido enlazan a su sitio oficial de rastreo. Para otra paquetería se muestra su nombre, la guía y el enlace privado del pedido.
+La migración [029](../migrations/029_avaris_order_emails.sql) agrega la paquetería al pedido y deja los avisos apagados. El correo de compra se prepara al confirmar el pago y registrar la venta. En **Pedidos y envíos**, Avaris selecciona la paquetería y captura la guía al marcar un pedido como enviado. Si el transportista está en la lista, el correo y el pedido enlazan a su sitio oficial de rastreo. Para otra paquetería se muestra su nombre, la guía y el enlace privado del pedido.
 
 Para usar Gmail personal, el titular activa la verificación en dos pasos y crea una [contraseña de aplicación](https://myaccount.google.com/apppasswords). En [Mercado Pago de Avaris](https://guayaberas-betel.vercel.app/pagos/avaris#correos), abre **Correos de pedidos → Conectar Gmail**. Escribe su dirección de Gmail y esa contraseña de aplicación. Al pulsar **Verificar y activar correos**, el sistema comprueba el acceso y habilita los correos de los nuevos pedidos. El sistema guarda el acceso cifrado y las respuestas llegan al mismo Gmail.
 
