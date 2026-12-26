@@ -44,12 +44,22 @@ function publicCatalogShareUrl() {
   return origin + pathname + search + (hash.startsWith("#compra-piloto=") ? "" : hash);
 }
 
+function normalizeComparableText(value?: string | null): string {
+  return (value || "")
+    .trim()
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
 function PublicCatalogContent({ slug }: { slug: string }) {
   useCheckoutPilot(slug);
   const searchParams = useSearchParams();
   const router = useRouter();
   const pathname = usePathname();
-  const { session, logout } = useAuthStore();
+  const { session, setSession, logout } = useAuthStore();
 
   const handleLogout = async () => {
     try {
@@ -184,8 +194,36 @@ function PublicCatalogContent({ slug }: { slug: string }) {
     }
   }, [tenantInfo?.id, tenantInfo?.slug]);
 
+  // Revalidación ligera de sesión solo cuando hay indicio de sesión autenticada
   useEffect(() => {
-    const handleScroll = () => setScrolled(window.scrollY > 16);
+    const hasSessionHint =
+      Boolean(useAuthStore.getState().session) ||
+      document.cookie.includes("sb-") ||
+      document.cookie.includes("-auth-token");
+
+    if (!hasSessionHint) return;
+
+    let cancelled = false;
+    authService
+      .getCurrentSession()
+      .then((freshSession) => {
+        if (!cancelled) {
+          setSession(freshSession);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setSession(null);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [setSession]);
+
+  useEffect(() => {
+    const handleScroll = () => setScrolled(window.scrollY > 160);
     window.addEventListener("scroll", handleScroll, { passive: true });
     return () => window.removeEventListener("scroll", handleScroll);
   }, []);
@@ -335,142 +373,263 @@ function PublicCatalogContent({ slug }: { slug: string }) {
     );
   }
 
+  // Permisos de personal de la tienda actual (nunca expuestos a visitantes externos ni otras empresas)
+  const isStoreStaff = Boolean(
+    session && tenantInfo && session.tenantId === tenantInfo.id && session.role !== "buyer"
+  );
+  const canShareCatalog = Boolean(
+    isStoreStaff && (session?.role === "admin" || session?.role === "seller")
+  );
+
+  // Evitar repetir el nombre de la tienda en la franja dorada superior
+  const rawBanner = tenantInfo?.bannerText?.trim() || "";
+  const customAnnouncement =
+    rawBanner && normalizeComparableText(rawBanner) !== normalizeComparableText(tenantInfo?.name)
+      ? rawBanner
+      : null;
+
   return (
     <div
       className="min-h-screen flex flex-col pb-20"
       style={{ backgroundColor: "#FAF7F2", fontFamily: "'Outfit', sans-serif" }}
     >
       {/* ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-          FRANJA DE ANUNCIO SUPERIOR PERSONALIZABLE
+          BARRA SUPERIOR EXCLUSIVA PARA PERSONAL DE LA TIENDA
       ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ */}
-      <div
-        style={{ backgroundColor: "#C49A5A" }}
-        className="text-white text-[10px] sm:text-[11px] text-center py-1 sm:py-1.5 px-3 font-semibold tracking-[0.12em] uppercase truncate"
-      >
-        {tenantInfo?.bannerText?.trim() || "Confección Artesanal Yucateca · Mérida, México"}
-      </div>
-
-      {/* ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-          HEADER MARFIL COMPACTO Y ELEGANTE (Sticky)
-      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ */}
-      <header
-        style={{ backgroundColor: "#F5EFE3", borderBottomColor: "#E4DDD1" }}
-        className={`sticky top-0 z-30 border-b transition-shadow duration-200 ${
-          scrolled ? "shadow-md" : "shadow-none"
-        }`}
-      >
-        <div className="max-w-7xl mx-auto px-3.5 sm:px-6 py-2.5 sm:py-3 flex items-center justify-between gap-2.5 sm:gap-4">
-          {/* Identidad de Marca */}
-          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-            {tenantInfo?.logoUrl ? (
-              <img
-                src={tenantInfo.logoUrl}
-                alt={tenantInfo?.name}
-                className="w-9 h-9 sm:w-11 sm:h-11 object-contain rounded-xl bg-white/70 border border-[#E4DDD1] shrink-0"
-              />
-            ) : (
-              <div
-                className="w-9 h-9 sm:w-11 sm:h-11 rounded-xl flex items-center justify-center font-extrabold text-base sm:text-xl shrink-0 border"
-                style={{ backgroundColor: "#26302B", color: "#C49A5A", borderColor: "#C49A5A40" }}
-              >
-                {tenantInfo?.name?.slice(0, 1).toUpperCase() || "G"}
-              </div>
-            )}
-            <div className="min-w-0">
-              <h1
-                className="font-extrabold text-[15px] sm:text-lg leading-tight tracking-tight truncate"
-                style={{ color: "#26302B" }}
-              >
-                {tenantInfo?.name || "Catálogo Digital"}
-              </h1>
-              <div className="flex items-center gap-3 text-[11px] sm:text-xs truncate mt-0.5" style={{ color: "#7D705F" }}>
-                {tenantInfo?.address && (
-                  <span className="hidden sm:flex items-center gap-1 truncate">
-                    <MapPin className="w-3.5 h-3.5 shrink-0" style={{ color: "#C49A5A" }} />
-                    <span className="truncate">{tenantInfo.address}</span>
-                  </span>
-                )}
-                {tenantInfo?.phone && (
-                  <a
-                    href={`tel:${tenantInfo.phone.replace(/[^\d+]/g, "")}`}
-                    className="inline-flex items-center gap-1 hover:text-[#26302B] transition-colors"
-                  >
-                    <Phone className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" style={{ color: "#C49A5A" }} />
-                    <span>{tenantInfo.phone}</span>
-                  </a>
-                )}
-              </div>
-            </div>
-          </div>
-
-          {/* Acciones de Cabecera */}
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            {/* Botón Volver al Panel (Solo para roles con acceso al dashboard) */}
-            {session && session.role !== "buyer" && (
+      {isStoreStaff && (
+        <div className="bg-[#1E2722] text-[#FAF7F2] border-b border-[#C49A5A]/35">
+          <div className="max-w-7xl mx-auto px-3.5 sm:px-6 py-2 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
               <Link
                 href="/dashboard"
-                className="flex items-center gap-1.5 h-9 px-2.5 sm:px-3 text-xs font-bold rounded-xl bg-[#26302B] hover:bg-[#323D37] text-[#FAF7F2] border border-[#26302B] transition-all shadow-2xs cursor-pointer"
+                className="inline-flex items-center gap-1.5 h-8 px-2.5 sm:px-3 text-xs font-bold rounded-lg bg-[#2A3630] hover:bg-[#35443C] text-[#FAF7F2] border border-[#C49A5A]/30 transition-colors shrink-0"
                 title="Regresar al panel de administración"
               >
                 <ArrowLeft className="w-3.5 h-3.5 text-[#C49A5A]" />
                 <span className="hidden sm:inline">Volver al Panel</span>
+                <span className="sm:hidden">Panel</span>
               </Link>
-            )}
+              <span className="hidden sm:inline-flex text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-[#C49A5A]/15 text-[#E5C185]">
+                Modo equipo
+              </span>
+            </div>
 
-            {/* Botón Cerrar Sesión (Para cualquier usuario autenticado) */}
-            {session && (
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              {canShareCatalog && (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleCopyLink}
+                    className={`inline-flex items-center gap-1.5 h-8 px-2.5 sm:px-3 text-xs font-bold rounded-lg border transition-all cursor-pointer ${
+                      copiedLink
+                        ? "bg-[#3F7D58] text-white border-[#3F7D58]"
+                        : "bg-white/10 hover:bg-white/15 text-white border-white/20"
+                    }`}
+                    title="Copiar enlace del catálogo al portapapeles"
+                  >
+                    {copiedLink ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-white shrink-0" />
+                        <span className="hidden sm:inline">¡Enlace Copiado!</span>
+                        <span className="sm:hidden">Copiado</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5 text-[#E5C185] shrink-0" />
+                        <span className="hidden sm:inline">Copiar enlace</span>
+                        <span className="sm:hidden">Copiar</span>
+                      </>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleShareWhatsApp}
+                    aria-label="Compartir catálogo por WhatsApp"
+                    className="inline-flex items-center gap-1.5 h-8 px-2.5 sm:px-3 text-xs font-bold rounded-lg bg-[#25D366] hover:bg-[#1EBE5D] text-white transition-all cursor-pointer"
+                    title="Compartir catálogo por WhatsApp"
+                  >
+                    <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+                    <span className="hidden sm:inline">Compartir</span>
+                  </button>
+                </>
+              )}
+
               <button
                 type="button"
                 onClick={handleLogout}
                 aria-label="Cerrar sesión"
-                className="flex items-center justify-center gap-1.5 h-9 w-9 sm:w-auto sm:px-3 text-xs font-bold rounded-xl bg-[#FAF7F2] hover:bg-[#FAEAEA] text-[#B85450] border border-[#E4DDD1] hover:border-[#B85450]/40 transition-all shadow-2xs cursor-pointer"
+                className="inline-flex items-center justify-center gap-1.5 h-8 w-8 sm:w-auto sm:px-2.5 text-xs font-bold rounded-lg bg-white/5 hover:bg-[#B85450]/25 text-[#F2B8B5] border border-white/15 transition-all cursor-pointer"
                 title="Cerrar sesión"
               >
-                <LogOut className="w-3.5 h-3.5" />
+                <LogOut className="w-3.5 h-3.5 shrink-0" />
                 <span className="hidden sm:inline">Salir</span>
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+          FRANJA SUPERIOR DE ANUNCIO (SIN REPETIR EL NOMBRE)
+      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ */}
+      {customAnnouncement ? (
+        <div
+          style={{ backgroundColor: "#C49A5A" }}
+          className="text-white text-[10px] sm:text-[11px] text-center py-1 sm:py-1.5 px-3 font-semibold tracking-[0.12em] uppercase truncate"
+        >
+          {customAnnouncement}
+        </div>
+      ) : (
+        <div
+          aria-hidden="true"
+          className="h-[3px] w-full bg-gradient-to-r from-[#26302B] via-[#C49A5A] to-[#26302B]"
+        />
+      )}
+
+      {/* ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+          HEADER VITRINA "BOUTIQUE CENTRADA" (OPCIÓN A)
+      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ */}
+      <header
+        className="border-b border-[#E6DEC8]"
+        style={{ background: "linear-gradient(180deg, #F3ECE0 0%, #FAF7F2 100%)" }}
+      >
+        <div className="max-w-3xl mx-auto px-4 pt-4 pb-3.5 sm:pt-6 sm:pb-5 flex flex-col items-center text-center">
+          {/* Medallón / Placa Blanca de Logo Protagonista */}
+          <div className="p-1.5 rounded-2xl bg-white shadow-[0_6px_20px_rgba(38,48,43,0.09)] ring-1 ring-[#C49A5A]/45 border border-[#EDE5D6]">
+            {tenantInfo?.logoUrl ? (
+              <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-xl overflow-hidden bg-white flex items-center justify-center">
+                <img
+                  src={tenantInfo.logoUrl}
+                  alt={tenantInfo?.name || "Logo de la tienda"}
+                  className="w-full h-full object-contain"
+                />
+              </div>
+            ) : (
+              <div
+                className="w-16 h-16 sm:w-20 sm:h-20 rounded-xl flex items-center justify-center font-extrabold text-2xl sm:text-3xl border border-[#C49A5A]/30"
+                style={{ backgroundColor: "#26302B", color: "#C49A5A" }}
+              >
+                {tenantInfo?.name?.slice(0, 1).toUpperCase() || "G"}
+              </div>
+            )}
+          </div>
+
+          {/* Sello editorial sutil */}
+          <div className="mt-2.5 flex items-center justify-center gap-2">
+            <span aria-hidden="true" className="w-5 h-px bg-[#C49A5A]/60" />
+            <span className="text-[10px] font-extrabold uppercase tracking-[0.2em] text-[#9A7234]">
+              Catálogo Oficial
+            </span>
+            <span aria-hidden="true" className="w-5 h-px bg-[#C49A5A]/60" />
+          </div>
+
+          {/* Nombre protagonista de la tienda */}
+          <h1 className="mt-1 font-extrabold text-xl sm:text-2xl md:text-[28px] tracking-tight leading-tight text-[#26302B] max-w-xl">
+            {tenantInfo?.name || "Catálogo Digital"}
+          </h1>
+
+          {/* Contacto / ubicación refinada */}
+          {(tenantInfo?.phone || tenantInfo?.address) && (
+            <div className="mt-2 flex flex-wrap items-center justify-center gap-2 text-xs">
+              {tenantInfo?.phone && (
+                <a
+                  href={`tel:${tenantInfo.phone.replace(/[^\d+]/g, "")}`}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/85 border border-[#E4DDD1] hover:border-[#C49A5A] text-[11px] sm:text-xs font-semibold text-[#26302B] shadow-2xs transition-colors"
+                >
+                  <Phone className="w-3 h-3 text-[#C49A5A] shrink-0" />
+                  <span>{tenantInfo.phone}</span>
+                </a>
+              )}
+              {tenantInfo?.address && (
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-white/60 border border-[#EAE3D5] text-[11px] sm:text-xs text-[#7D705F] max-w-[260px] sm:max-w-md truncate">
+                  <MapPin className="w-3 h-3 text-[#C49A5A] shrink-0" />
+                  <span className="truncate">{tenantInfo.address}</span>
+                </span>
+              )}
+            </div>
+          )}
+        </div>
+      </header>
+
+      {/* ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+          BARRA COMPACTA FLOTANTE AL HACER SCROLL
+      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ */}
+      <div
+        aria-hidden={!scrolled}
+        className={`fixed top-0 inset-x-0 z-40 bg-[#FAF7F2]/95 backdrop-blur-md border-b border-[#E4DDD1] transition-all duration-250 ${
+          scrolled
+            ? "translate-y-0 opacity-100 shadow-md"
+            : "-translate-y-full opacity-0 pointer-events-none"
+        }`}
+      >
+        <div className="max-w-7xl mx-auto px-3.5 sm:px-6 h-12 flex items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-8 h-8 rounded-lg bg-white p-0.5 border border-[#C49A5A]/40 shadow-2xs shrink-0 flex items-center justify-center overflow-hidden">
+              {tenantInfo?.logoUrl ? (
+                <img
+                  src={tenantInfo.logoUrl}
+                  alt=""
+                  className="w-full h-full object-contain rounded-md"
+                />
+              ) : (
+                <div className="w-full h-full rounded-md bg-[#26302B] text-[#C49A5A] flex items-center justify-center font-extrabold text-xs">
+                  {tenantInfo?.name?.slice(0, 1).toUpperCase() || "G"}
+                </div>
+              )}
+            </div>
+            <span className="font-extrabold text-sm text-[#26302B] truncate">
+              {tenantInfo?.name || "Catálogo Digital"}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            {canShareCatalog && (
+              <>
+                <button
+                  type="button"
+                  tabIndex={scrolled ? 0 : -1}
+                  onClick={handleCopyLink}
+                  className={`h-8 px-2.5 rounded-xl border text-[11px] font-bold inline-flex items-center gap-1 transition-all cursor-pointer ${
+                    copiedLink
+                      ? "bg-[#3F7D58] text-white border-[#3F7D58]"
+                      : "bg-white text-[#26302B] border-[#E4DDD1] hover:border-[#C49A5A]"
+                  }`}
+                  title="Copiar enlace del catálogo"
+                >
+                  {copiedLink ? (
+                    <Check className="w-3.5 h-3.5 text-white shrink-0" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5 text-[#C49A5A] shrink-0" />
+                  )}
+                  <span className="hidden sm:inline">{copiedLink ? "Copiado" : "Copiar"}</span>
+                </button>
+                <button
+                  type="button"
+                  tabIndex={scrolled ? 0 : -1}
+                  onClick={handleShareWhatsApp}
+                  aria-label="Compartir catálogo por WhatsApp"
+                  className="h-8 w-8 sm:w-auto sm:px-2.5 rounded-xl bg-[#25D366] hover:bg-[#1EBE5D] text-white text-[11px] font-bold inline-flex items-center justify-center gap-1 transition-all cursor-pointer"
+                  title="Compartir catálogo por WhatsApp"
+                >
+                  <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+                  <span className="hidden sm:inline">WhatsApp</span>
+                </button>
+              </>
             )}
 
-            {/* Botón Copiar Enlace */}
             <button
               type="button"
-              onClick={handleCopyLink}
-              className={`flex items-center gap-1.5 h-9 px-2.5 sm:px-3.5 text-xs font-bold rounded-xl border transition-all shadow-2xs cursor-pointer ${
-                copiedLink
-                  ? "bg-[#3F7D58] text-white border-[#3F7D58]"
-                  : "bg-white text-[#26302B] border-[#E4DDD1] hover:border-[#C49A5A] hover:bg-[#FAF7F2]"
-              }`}
-              title="Copiar enlace del catálogo al portapapeles"
+              tabIndex={scrolled ? 0 : -1}
+              onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
+              className="h-8 px-2.5 rounded-xl bg-white border border-[#E4DDD1] hover:border-[#C49A5A] text-[11px] font-bold text-[#26302B] inline-flex items-center gap-1.5 shadow-2xs cursor-pointer"
             >
-              {copiedLink ? (
-                <>
-                  <Check className="w-3.5 h-3.5 text-white shrink-0" />
-                  <span className="hidden sm:inline">¡Enlace Copiado!</span>
-                  <span className="sm:hidden">Copiado</span>
-                </>
-              ) : (
-                <>
-                  <Copy className="w-3.5 h-3.5 text-[#C49A5A] shrink-0" />
-                  <span className="hidden sm:inline">Copiar Enlace</span>
-                  <span className="sm:hidden">Copiar</span>
-                </>
-              )}
-            </button>
-
-            {/* Botón Compartir en WhatsApp */}
-            <button
-              type="button"
-              onClick={handleShareWhatsApp}
-              aria-label="Compartir catálogo por WhatsApp"
-              className="flex items-center justify-center gap-1.5 h-9 w-9 sm:w-auto sm:px-3.5 text-xs font-bold rounded-xl bg-[#25D366] hover:bg-[#1EBE5D] text-white transition-all shadow-2xs cursor-pointer"
-              title="Compartir catálogo por WhatsApp"
-            >
-              <MessageCircle className="w-4 h-4 shrink-0" />
-              <span className="hidden sm:inline">Compartir</span>
+              <Search className="w-3.5 h-3.5 text-[#C49A5A]" />
+              <span>Buscar</span>
             </button>
           </div>
         </div>
-      </header>
+      </div>
 
       {/* ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
           BARRA COMPACTA DE BÚSQUEDA + FILTROS INTELIGENTES
@@ -981,25 +1140,34 @@ function PublicCatalogContent({ slug }: { slug: string }) {
                         </div>
                       )}
 
-                      {/* Existencia visible por talla, sin necesidad de abrir el modelo */}
+                      {/* Existencia visible por talla, compacta y legible */}
                       {p.stockBySize.length > 0 && (
                         <div className="pt-0.5">
-                          <p className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wide text-[#8B7D6B] mb-1">
-                            Existencia por talla
-                          </p>
+                          <div className="flex items-center justify-between gap-1 mb-1">
+                            <p className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wide text-[#8B7D6B]">
+                              Existencia por talla
+                            </p>
+                            <span className="text-[9px] font-semibold text-[#9C8E7B]">pzas</span>
+                          </div>
                           <div className="flex flex-wrap gap-1">
                             {p.stockBySize.map(({ sizeName, stock }) => {
                               const hasStock = stock > 0;
-                              return (
+                              return hasStock ? (
                                 <span
                                   key={sizeName}
-                                  className={`text-[9px] sm:text-[10px] font-bold px-1.5 py-0.5 rounded border ${
-                                    hasStock
-                                      ? "bg-[#EBF0EC] text-[#356847] border-[#A7D7B9]"
-                                      : "bg-[#FAEAEA] text-[#A14A46] border-[#E7B7B2]"
-                                  }`}
+                                  title={`Talla ${sizeName}: ${stock} pieza${stock !== 1 ? "s" : ""} disponible${stock !== 1 ? "s" : ""}`}
+                                  className="text-[9px] sm:text-[10px] px-1.5 py-0.5 rounded-md border bg-[#EBF5F0] text-[#2D6A46] border-[#B8DEC6] inline-flex items-center gap-1 leading-tight"
                                 >
-                                  T{sizeName} · {hasStock ? `${stock} pzas` : "Agotado"}
+                                  <span className="font-extrabold">{sizeName}</span>
+                                  <span className="text-[#3F7D58]/80 font-bold">· {stock}</span>
+                                </span>
+                              ) : (
+                                <span
+                                  key={sizeName}
+                                  title={`Talla ${sizeName}: Agotada`}
+                                  className="text-[9px] sm:text-[10px] px-1.5 py-0.5 rounded-md border bg-[#F6F2EC] text-[#ABA194] border-[#E6DFD3] line-through decoration-[#C5BCB0] font-semibold leading-tight"
+                                >
+                                  {sizeName}
                                 </span>
                               );
                             })}
@@ -1461,6 +1629,16 @@ function PublicCatalogContent({ slug }: { slug: string }) {
               >
                 Configurar cookies
               </button>
+              {session && !isStoreStaff && (
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  className="text-[#E7E3DA] hover:text-[#F2B8B5] underline underline-offset-2 transition-colors cursor-pointer inline-flex items-center gap-1"
+                >
+                  <LogOut className="w-3 h-3" />
+                  <span>Cerrar sesión</span>
+                </button>
+              )}
             </div>
           </div>
         </div>
